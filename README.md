@@ -10,6 +10,9 @@ A portfolio and learning project (Python 3.12, Streamlit, Claude Sonnet 5.5, Pyd
 It runs as a **free public demo** with hand-written sample results, or as a **private live
 app** on your own machine with your own Anthropic API key.
 
+**Live demo:** https://chakri-resumeai.streamlit.app/ (public demo mode: fictional samples, no API
+key, no AI requests).
+
 ## Contents
 
 1. [Problem](#problem) · 2. [Features](#features) · 3. [Screenshots](#screenshots) ·

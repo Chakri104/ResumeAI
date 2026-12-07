@@ -208,9 +208,9 @@ dry runs that print this plan and cost.
 | Git identity configured (noreply email, repository-local) | Completed |
 | Anthropic Console spend limit set | Completed (owner, 2026-12-07) |
 | Screen-reader check | Pending (optional, manual) |
-| Commits created | **Blocked:** awaits approval |
-| Public GitHub repository and push; first CI run | **Blocked:** awaits approval |
-| Streamlit Community Cloud deployment (demo only) | **Blocked:** awaits approval and the push |
+| Commits created | Completed |
+| Public GitHub repository and push; first CI run | Completed (https://github.com/Chakri104/ResumeAI; CI passed) |
+| Streamlit Community Cloud deployment (demo only) | Completed: https://chakri-resumeai.streamlit.app/ (no secrets; browser checks 35/35 on the deployed URL) |
 | Five-case live pilot | Completed ($0.15; see `evaluations/PILOT_EVALUATION.md`) |
 | Resume/letter generation live | Completed once: two-request split; 1 workflow, 4 requests, $0.089 (`evaluations/TWO_REQUEST_SPLIT_2026-12-07.md`) |
 | Human review of the live workflow (resume + letter, strong-01) | Pending (owner) |
