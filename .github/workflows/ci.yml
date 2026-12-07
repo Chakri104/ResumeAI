@@ -1,0 +1,60 @@
+# Continuous integration for ResumeAI: free and offline.
+#
+# * No API key is configured anywhere in this workflow and no secrets are used.
+#   RESUMEAI_MODE=demo is set explicitly, so even a misconfigured test could not reach
+#   the paid API (and the tests mock the client and block network sockets anyway).
+# * Live (paid) evaluations are never run in CI; they are manual and need --live --yes.
+# * Least privilege: the token can only read the repository.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and offline evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RESUMEAI_MODE: demo
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Check installed dependencies are consistent
+        run: pip check
+
+      - name: Scan dependencies for known vulnerabilities
+        # A clean scan means "no KNOWN advisory matched", not "secure".
+        run: pip-audit -r requirements.txt --progress-spinner off
+
+      - name: Run the test suite
+        run: python -m pytest -q
+
+      - name: Run the free offline evaluation
+        # Deterministic checks + MOCKED scenarios. Never sends a request.
+        run: python -m evaluations.runner
