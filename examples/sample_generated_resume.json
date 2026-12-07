@@ -1,0 +1,136 @@
+{
+  "_note": "ILLUSTRATIVE FIXTURE, hand-written for the offline demo. It is NOT actual Claude output. It tailors the fictional sample_resume.txt to the fictional sample_job.txt using only facts stated in the resume.",
+  "resume": {
+    "contact": {
+      "full_name": "Alex Rivera",
+      "email": "alex.rivera@example.com",
+      "phone": null,
+      "location": "Springfield (fictional)",
+      "links": ["github.com/example-alex"]
+    },
+    "headline": "Junior Software Engineer | Python, REST APIs and automated testing",
+    "summary": {
+      "text": "Computer science graduate with internship experience building Python web services and data pipelines, including a Flask REST API and pytest unit tests. Comfortable with Git, Docker and PostgreSQL, and interested in applied machine learning and developer tooling.",
+      "source_quotes": [
+        "Computer science graduate with internship experience building Python web services",
+        "Built a Flask REST API that served daily sales reports to an internal dashboard.",
+        "Added pytest unit tests to an existing reporting module.",
+        "Frameworks & Tools: Flask, Pandas, Git, Docker, PostgreSQL",
+        "Interested in applied machine learning and developer tooling."
+      ]
+    },
+    "skill_groups": [
+      {
+        "category": "Languages",
+        "skills": ["Python", "SQL", "JavaScript"],
+        "source_quotes": ["Languages: Python, SQL, JavaScript"]
+      },
+      {
+        "category": "Frameworks and tools",
+        "skills": ["Flask", "Pandas", "pytest", "Git", "Docker", "PostgreSQL", "scikit-learn"],
+        "source_quotes": [
+          "Frameworks & Tools: Flask, Pandas, Git, Docker, PostgreSQL",
+          "Added pytest unit tests to an existing reporting module.",
+          "Built a content-based recommender in Python using scikit-learn and TF-IDF."
+        ]
+      },
+      {
+        "category": "Concepts",
+        "skills": ["REST APIs", "unit testing", "data cleaning"],
+        "source_quotes": ["Concepts: REST APIs, unit testing, data cleaning"]
+      }
+    ],
+    "experience": [
+      {
+        "job_title": "Software Engineering Intern",
+        "employer": "Northwind Analytics (fictional company)",
+        "location": null,
+        "start_date": "June 2025",
+        "end_date": "August 2025",
+        "bullets": [
+          {
+            "text": "Developed a Flask REST API serving daily sales reports to an internal dashboard.",
+            "source_quotes": ["Built a Flask REST API that served daily sales reports to an internal dashboard."]
+          },
+          {
+            "text": "Added pytest unit tests to an existing reporting module, strengthening automated test coverage of the codebase.",
+            "source_quotes": ["Added pytest unit tests to an existing reporting module."]
+          },
+          {
+            "text": "Wrote Pandas scripts to clean CSV exports, reducing manual data preparation time.",
+            "source_quotes": ["Wrote Pandas scripts to clean CSV exports, reducing manual data preparation time."]
+          }
+        ],
+        "source_quotes": [
+          "Software Engineering Intern - Northwind Analytics (fictional company)",
+          "June 2025 - August 2025"
+        ]
+      },
+      {
+        "job_title": "Teaching Assistant",
+        "employer": "Springfield University (fictional)",
+        "location": null,
+        "start_date": "September 2024",
+        "end_date": "May 2025",
+        "bullets": [
+          {
+            "text": "Led weekly lab sessions for an introductory Python course of 40 students.",
+            "source_quotes": ["Ran weekly lab sessions for an introductory Python course of 40 students."]
+          }
+        ],
+        "source_quotes": [
+          "Teaching Assistant - Springfield University (fictional)",
+          "September 2024 - May 2025"
+        ]
+      }
+    ],
+    "education": [
+      {
+        "qualification": "B.Sc. Computer Science",
+        "institution": "Springfield University (fictional)",
+        "location": null,
+        "dates": "2025",
+        "details": [],
+        "source_quotes": ["B.Sc. Computer Science - Springfield University (fictional), 2025"]
+      }
+    ],
+    "projects": [
+      {
+        "name": "Movie Recommender",
+        "context": "personal project",
+        "bullets": [
+          {
+            "text": "Built a content-based movie recommender in Python using scikit-learn and TF-IDF.",
+            "source_quotes": ["Built a content-based recommender in Python using scikit-learn and TF-IDF."]
+          }
+        ],
+        "source_quotes": ["Movie Recommender (personal project)"]
+      }
+    ],
+    "certifications": [],
+    "achievements": [],
+    "additional_sections": [],
+    "changes": [
+      {
+        "section": "Summary",
+        "change": "Led with Python web services, the Flask REST API and pytest unit tests.",
+        "reason": "The role asks for strong Python, REST APIs and automated testing, which the resume already shows."
+      },
+      {
+        "section": "Skills",
+        "change": "Grouped skills and listed pytest and scikit-learn, which the resume mentions in its experience and projects.",
+        "reason": "Makes existing, relevant tools easier to find without adding new ones."
+      },
+      {
+        "section": "Experience",
+        "change": "Put the REST API and testing bullets first and used stronger action verbs.",
+        "reason": "These bullets match the role's core requirements most closely."
+      }
+    ],
+    "warnings": [
+      "The resume does not show experience with LLM APIs, prompt engineering, Pydantic, Streamlit or cloud deployment, so they were not added. Add them only if you have real experience to describe.",
+      "The original resume gives no phone number; none was added.",
+      "This is an illustrative example written by hand, not output from Claude."
+    ]
+  }
+}

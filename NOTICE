@@ -1,0 +1,28 @@
+ResumeAI
+Copyright (C) 2026 the ResumeAI author
+
+This program is free software: you can redistribute it and/or modify it under the terms
+of the GNU Affero General Public License as published by the Free Software Foundation,
+either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See the GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along with this
+program (the LICENSE file). If not, see <https://www.gnu.org/licenses/>.
+
+Network use (AGPL section 13): if you run a modified version of ResumeAI for users over a
+network, you must offer them the Corresponding Source of your version, for example by
+setting RESUMEAI_SOURCE_URL to a public repository containing exactly the deployed code.
+The app shows that link at the bottom of every page.
+
+Scope: everything in this repository - source code, tests, evaluation framework,
+documentation and the fictional sample documents in examples/ and evaluations/datasets/ -
+is covered by this licence unless a file says otherwise. Third-party packages are not
+included in this repository; they are installed from PyPI under their own licences
+(see THIRD_PARTY_NOTICES.md).
+
+The licence covers the program. Documents you create with it (tailored resumes, cover
+letters) are generated from your own content; the GNU licence FAQ explains that program
+output is generally not covered by the program's licence.

@@ -1,0 +1,24 @@
+Junior AI Engineer - Contoso Labs (fictional company)
+Location: Remote
+
+About the role
+Contoso Labs is building LLM-powered tools for small businesses. You will help
+design, build and test features that integrate large language models into our products.
+
+Requirements
+- 0-2 years of professional software engineering experience (internships count).
+- Strong Python skills.
+- Experience building or consuming REST APIs.
+- Familiarity with Git and automated testing (e.g. pytest).
+- Bachelor's degree in Computer Science or a related field.
+
+Preferred
+- Experience with LLM APIs and prompt engineering.
+- Experience with Pydantic or other data-validation libraries.
+- Familiarity with Streamlit or other Python UI frameworks.
+- Exposure to Docker and cloud deployment.
+
+Responsibilities
+- Implement LLM-backed features with structured, validated outputs.
+- Write tests and evaluation scripts for AI features.
+- Collaborate with product and design on user-facing tools.

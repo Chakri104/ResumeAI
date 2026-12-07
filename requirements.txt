@@ -1,0 +1,12 @@
+# Runtime dependencies only (what a deployment installs). Pinned to verified versions.
+# Development tools are in requirements-dev.txt.
+streamlit==1.68.0
+anthropic==2.17.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+# PDF text extraction (Phase 6). AGPL-3.0 or Artifex commercial licence - see
+# THIRD_PARTY_NOTICES.md. Pinned to 1.28.2: the 2.x line adds onnxruntime and layout add-ons.
+pymupdf==1.28.2
+# PDF export (Phase 8). BSD licence. Uses the Bitstream Vera fonts bundled inside the
+# reportlab package (redistributable licence, see THIRD_PARTY_NOTICES.md).
+reportlab==5.1.3

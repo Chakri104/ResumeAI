@@ -1,0 +1,123 @@
+{
+  "summary": "Alex Rivera meets every required qualification for the Junior AI Engineer role: Python, REST API work, Git and pytest, and a Computer Science degree, with internship experience inside the 0-2 year range. The main gaps are the preferred AI-specific skills: the resume shows no LLM API, Pydantic or Streamlit experience, and no cloud deployment. A machine learning project gives a partial foundation for the domain.",
+  "score_breakdown": {
+    "required_skills": {
+      "applicable": true,
+      "score": 92,
+      "explanation": "Band 90-100: every required qualification is evidenced, though automated testing appears in only one bullet.",
+      "evidence": [
+        "Languages: Python, SQL, JavaScript",
+        "Built a Flask REST API that served daily sales reports to an internal dashboard.",
+        "Added pytest unit tests to an existing reporting module.",
+        "B.Sc. Computer Science - Springfield University (fictional), 2025"
+      ]
+    },
+    "experience_level": {
+      "applicable": true,
+      "score": 80,
+      "explanation": "Band 70-89: a three-month software engineering internship fits the 0-2 year range, which explicitly counts internships, but experience is limited.",
+      "evidence": [
+        "Software Engineering Intern - Northwind Analytics (fictional company)",
+        "June 2025 - August 2025",
+        "Ran weekly lab sessions for an introductory Python course of 40 students."
+      ]
+    },
+    "domain_knowledge": {
+      "applicable": true,
+      "score": 45,
+      "explanation": "Band 40-69: a personal machine learning project shows related exposure, but nothing in the resume involves large language models.",
+      "evidence": [
+        "Built a content-based recommender in Python using scikit-learn and TF-IDF.",
+        "Interested in applied machine learning and developer tooling."
+      ]
+    },
+    "tools_and_technologies": {
+      "applicable": true,
+      "score": 65,
+      "explanation": "Band 40-69: Git, pytest and Docker from the job's tool list are evidenced; Pydantic, Streamlit, LLM APIs and cloud platforms are not.",
+      "evidence": [
+        "Frameworks & Tools: Flask, Pandas, Git, Docker, PostgreSQL",
+        "Added pytest unit tests to an existing reporting module."
+      ]
+    }
+  },
+  "matched_skills": [
+    {
+      "skill": "Python",
+      "resume_evidence": "Languages: Python, SQL, JavaScript",
+      "job_requirement": "Strong Python skills."
+    },
+    {
+      "skill": "REST APIs",
+      "resume_evidence": "Built a Flask REST API that served daily sales reports to an internal dashboard.",
+      "job_requirement": "Experience building or consuming REST APIs."
+    },
+    {
+      "skill": "Git",
+      "resume_evidence": "Frameworks & Tools: Flask, Pandas, Git, Docker, PostgreSQL",
+      "job_requirement": "Familiarity with Git and automated testing (e.g. pytest)."
+    },
+    {
+      "skill": "Automated testing (pytest)",
+      "resume_evidence": "Added pytest unit tests to an existing reporting module.",
+      "job_requirement": "Familiarity with Git and automated testing (e.g. pytest)."
+    },
+    {
+      "skill": "Computer Science degree",
+      "resume_evidence": "B.Sc. Computer Science - Springfield University (fictional), 2025",
+      "job_requirement": "Bachelor's degree in Computer Science or a related field."
+    },
+    {
+      "skill": "Docker",
+      "resume_evidence": "Frameworks & Tools: Flask, Pandas, Git, Docker, PostgreSQL",
+      "job_requirement": "Exposure to Docker and cloud deployment."
+    }
+  ],
+  "missing_skills": [
+    {
+      "skill": "LLM APIs and prompt engineering",
+      "job_requirement": "Experience with LLM APIs and prompt engineering.",
+      "importance": "preferred",
+      "explanation": "No project, role or skill entry in the resume mentions large language models or prompting.",
+      "recommendation": "Build a small project that calls an LLM API, such as a document summariser, and add it to the Projects section."
+    },
+    {
+      "skill": "Pydantic",
+      "job_requirement": "Experience with Pydantic or other data-validation libraries.",
+      "importance": "preferred",
+      "explanation": "No data-validation library is evidenced in the resume.",
+      "recommendation": "Use Pydantic to validate inputs in a project and list it under Skills only once it has been used."
+    },
+    {
+      "skill": "Streamlit",
+      "job_requirement": "Familiarity with Streamlit or other Python UI frameworks.",
+      "importance": "preferred",
+      "explanation": "The resume shows backend and data work but no Python UI framework.",
+      "recommendation": "Add a simple Streamlit front end to the existing movie recommender project."
+    },
+    {
+      "skill": "Cloud deployment",
+      "job_requirement": "Exposure to Docker and cloud deployment.",
+      "importance": "preferred",
+      "explanation": "Docker is listed, but nothing in the resume shows deploying an application to a cloud platform.",
+      "recommendation": "Deploy one portfolio project to a free-tier cloud host and link to it from the resume."
+    }
+  ],
+  "suggested_rewrites": [
+    {
+      "original": "Added pytest unit tests to an existing reporting module.",
+      "improved": "Wrote pytest unit tests for an existing reporting module, adding automated test coverage.",
+      "explanation": "Frames the work around automated testing, which the job lists as a requirement, without adding unstated results."
+    },
+    {
+      "original": "Built a content-based recommender in Python using scikit-learn and TF-IDF.",
+      "improved": "Built a content-based movie recommender in Python, using TF-IDF text features with scikit-learn.",
+      "explanation": "Names the project's domain and highlights text processing, the closest evidence to the role's AI focus."
+    }
+  ],
+  "recommendations": [
+    "Build and list one LLM-powered project, as this is the largest gap for an AI engineering role.",
+    "Learn Pydantic and Streamlit through that same project to cover two more preferred skills at once.",
+    "Move the Projects section above Teaching Assistant so AI-related work is seen first."
+  ]
+}

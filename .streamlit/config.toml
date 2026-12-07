@@ -1,0 +1,18 @@
+# Streamlit configuration for ResumeAI (safe to commit: contains no secrets).
+
+[client]
+# Never show exception messages or tracebacks in the browser: they could reveal
+# internal details. Full details still go to the server console for debugging.
+showErrorDetails = "none"
+
+[server]
+# Largest upload accepted by any file uploader, in MB. document_parser.py enforces the
+# same 10 MB limit again on the bytes themselves.
+maxUploadSize = 10
+
+[browser]
+# Do not send Streamlit usage statistics.
+gatherUsageStats = false
+
+# No [theme] section: Streamlit's default light and dark themes meet WCAG AA contrast,
+# and users can switch between them from the app menu.

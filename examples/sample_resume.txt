@@ -1,0 +1,30 @@
+ALEX RIVERA
+Junior Software Engineer
+alex.rivera@example.com | Springfield (fictional) | github.com/example-alex
+
+SUMMARY
+Computer science graduate with internship experience building Python web services
+and data pipelines. Interested in applied machine learning and developer tooling.
+
+SKILLS
+Languages: Python, SQL, JavaScript
+Frameworks & Tools: Flask, Pandas, Git, Docker, PostgreSQL
+Concepts: REST APIs, unit testing, data cleaning
+
+EXPERIENCE
+Software Engineering Intern - Northwind Analytics (fictional company)
+June 2025 - August 2025
+- Built a Flask REST API that served daily sales reports to an internal dashboard.
+- Wrote Pandas scripts to clean CSV exports, reducing manual data preparation time.
+- Added pytest unit tests to an existing reporting module.
+
+Teaching Assistant - Springfield University (fictional)
+September 2024 - May 2025
+- Ran weekly lab sessions for an introductory Python course of 40 students.
+
+PROJECTS
+Movie Recommender (personal project)
+- Built a content-based recommender in Python using scikit-learn and TF-IDF.
+
+EDUCATION
+B.Sc. Computer Science - Springfield University (fictional), 2025
