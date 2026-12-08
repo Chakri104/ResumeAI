@@ -14,5 +14,84 @@ maxUploadSize = 10
 # Do not send Streamlit usage statistics.
 gatherUsageStats = false
 
-# No [theme] section: Streamlit's default light and dark themes meet WCAG AA contrast,
-# and users can switch between them from the app menu.
+# --- Theme: warm paper page, white workspace, forest-green brand ---------------------
+# Light and dark are both defined, so visitors keep the appearance switch (app menu ->
+# Settings). Text colours reach at least 4.5:1 on their backgrounds (white on the forest
+# green 12.8:1). Layout polish that the theme cannot express lives in ui_style.py.
+# Fonts are loaded by the visitor's browser from Google Fonts; no document data is sent.
+[theme]
+font = "'Geist':https://fonts.googleapis.com/css2?family=Geist:wght@400..700&display=swap"
+headingFont = "'Geist':https://fonts.googleapis.com/css2?family=Geist:wght@400..700&display=swap"
+codeFont = "'Geist Mono':https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap"
+baseFontSize = 15
+baseFontWeight = 400
+codeFontSize = "13px"
+headingFontSizes = ["2rem", "1.5rem", "1.15rem", "1rem", "0.92rem", "0.85rem"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.75rem"
+baseRadius = "0.625rem"
+buttonRadius = "0.5rem"
+showWidgetBorder = true
+showSidebarBorder = true
+linkUnderline = false
+
+[theme.sidebar]
+headingFontSizes = ["1.25rem", "1.05rem", "0.95rem", "0.9rem", "0.85rem", "0.8rem"]
+
+[theme.light]
+primaryColor = "#15382E"
+backgroundColor = "#F7F6F2"
+secondaryBackgroundColor = "#F1F0EB"
+textColor = "#17221F"
+linkColor = "#2F6B50"
+borderColor = "#E3E7E5"
+codeBackgroundColor = "#F4F5F3"
+greenColor = "#2F6B50"
+greenBackgroundColor = "#E4F2EA"
+orangeColor = "#9A5800"
+orangeBackgroundColor = "#FBF3D5"
+yellowColor = "#8A6A00"
+yellowBackgroundColor = "#FBF3D5"
+redColor = "#B3261E"
+redBackgroundColor = "#FBE9E7"
+blueColor = "#2F5E8C"
+blueBackgroundColor = "#E6F0FA"
+violetColor = "#6A55A8"
+violetBackgroundColor = "#EEEBFA"
+grayColor = "#5E6873"
+grayBackgroundColor = "#EEF0EF"
+chartCategoricalColors = ["#36785B", "#C08A2E", "#6A55A8", "#2F5E8C", "#7C858F"]
+dataframeHeaderBackgroundColor = "#F4F5F3"
+
+[theme.light.sidebar]
+backgroundColor = "#F7F6F2"
+secondaryBackgroundColor = "#EEEDE7"
+
+[theme.dark]
+primaryColor = "#2F6B50"
+backgroundColor = "#0F1412"
+secondaryBackgroundColor = "#1B2320"
+textColor = "#E6ECE9"
+linkColor = "#7CC4A0"
+borderColor = "#27302C"
+codeBackgroundColor = "#18201D"
+greenColor = "#7CC4A0"
+greenBackgroundColor = "#173027"
+orangeColor = "#E0B25C"
+orangeBackgroundColor = "#33280F"
+yellowColor = "#E0C26A"
+yellowBackgroundColor = "#302812"
+redColor = "#F08A80"
+redBackgroundColor = "#3A1A17"
+blueColor = "#8DB8E6"
+blueBackgroundColor = "#16263A"
+violetColor = "#B9A8EE"
+violetBackgroundColor = "#241F3A"
+grayColor = "#9AA6A0"
+grayBackgroundColor = "#1F2724"
+chartCategoricalColors = ["#5FA883", "#E0B25C", "#B9A8EE", "#8DB8E6", "#9AA6A0"]
+dataframeHeaderBackgroundColor = "#18201D"
+
+[theme.dark.sidebar]
+backgroundColor = "#0F1412"
+secondaryBackgroundColor = "#1B2320"

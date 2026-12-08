@@ -20,6 +20,8 @@ and work one phase at a time. Stop for approval between phases.
 | File | Responsibility |
 |---|---|
 | `app.py` | Streamlit UI only: layout, session state, callbacks. No business logic; calls `ui_service`. |
+| `ui_assistant.py` | Premium UI: workspace `VIEWS`, assistant `ACTIONS`, `AssistantContext`, `reply()`, `welcome()`, `workflow_steps()`. Deterministic text from session data only (no AI request, no invented numbers), untrusted text escaped. No Streamlit. |
+| `ui_style.py` | `inject_styles(active_view)`: static CSS scoped to `.st-key-rai-*` / `.st-key-view-*` containers (header bar, white workspace, pastel cards, paper previews), `light-dark()` colours, reduced motion. Inactive views are hidden with CSS, never skipped, so widgets keep their state. Never contains user text. |
 | `app_mode.py` | Phase 10: `load_mode_config()` -> `ModeConfig` from env only (`RESUMEAI_MODE` demo/live, `RESUMEAI_SESSION_BUDGET_USD`, `RESUMEAI_PDF_ISOLATION`). Fails safe to demo. |
 | `cost_estimates.py` | Pre-request cost estimates (`estimate_input_tokens`, `estimate`, `CONFIGS`) shared by the app's spending limit and `evaluations/costs.py`. |
 | `pdf_worker.py` | `extract_pdf_isolated()`: runs `extract_pdf_text` in a child process (`python -I`), timeout, rlimits, stripped env (no API key). Not a sandbox. |
@@ -145,6 +147,9 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
   `st.markdown`/`st.caption`/alerts. Tables (`st.dataframe`) render plain text.
 - Demo mode uses `examples/sample_analysis.json`, is labelled as a hand-written example, makes no
   request and never adds to session usage.
+- Layout (premium UI): sidebar = workflow assistant; main = header bar + workspace with six views
+  (`view` segmented control). Every view renders on every run; keep all widget keys, alert titles and
+  metric labels the UI tests rely on (e.g. 6+5+4 result/builder/letter tabs, "Offline demo" x3).
 - Label the score as a custom AI job-fit estimate, never an ATS score or hiring probability.
 - Show evidence errors prominently; never present a result with evidence errors as verified.
 - UI tests (`tests/test_app.py`) use AppTest with `helper.load_dotenv` disabled, a fake
