@@ -11,7 +11,8 @@ It runs as a **free public demo** with hand-written sample results, or as a **pr
 app** on your own machine with your own Anthropic API key.
 
 **Live demo:** https://chakri-resumeai.streamlit.app/ (public demo mode: fictional samples, no API
-key, no AI requests).
+key, no AI requests). To use it with your own resume, follow the
+[live mode guide](docs/LIVE_MODE_GUIDE.md): it runs on your computer with your own Anthropic API key.
 
 ## Contents
 
@@ -123,7 +124,7 @@ environment variables:
 | | Public demo (default) | Private live mode |
 |---|---|---|
 | Enabled by | nothing (default), or `RESUMEAI_MODE=demo` | `RESUMEAI_MODE=live` + API key in the server environment |
-| AI requests | **none**: refused in the UI *and* the service layer | yes, one per click |
+| AI requests | **none**: refused in the UI *and* the service layer | yes, only on a button click (the tailored resume is two requests) |
 | API key | never read, even if present | required |
 | Results | hand-written sample data, labelled as such | live Claude output |
 | Resume, job description, letter notes | read-only fictional samples | your own text |
@@ -319,6 +320,7 @@ sample-data licences, and their compatibility, are reviewed in
 
 ## Documentation
 
+- [docs/LIVE_MODE_GUIDE.md](docs/LIVE_MODE_GUIDE.md): run it live with your own API key (step by step)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layers, modes, security boundaries
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): GitHub, CI, Streamlit Community Cloud, checklist
 - [docs/DEVELOPMENT_GUIDE.md](docs/DEVELOPMENT_GUIDE.md): detailed phase-by-phase notes
