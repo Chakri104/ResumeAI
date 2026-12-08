@@ -62,12 +62,12 @@ example data, not live Claude output).
 
 | | |
 |---|---|
-| ![Public demo start page with the demo-mode banner and read-only sample inputs](docs/screenshots/demo-start.png) | ![Job-fit estimate of 79/100 with four summary metrics, labelled as an offline demo](docs/screenshots/analysis.png) |
-| Public demo start: mode banner, read-only fictional inputs | Analysis: weighted estimate computed in Python |
-| ![Matched qualifications table pairing resume quotes with job requirements](docs/screenshots/skills-evidence.png) | ![Fact check flagging a number added during editing](docs/screenshots/fact-check.png) |
+| ![Job Match view in the public demo: assistant panel, workspace tabs, demo-mode banner and read-only sample inputs](docs/screenshots/demo-start.png) | ![Career dashboard with a 79/100 score ring, resume and cover-letter status cards and workflow progress](docs/screenshots/analysis.png) |
+| Public demo start: assistant panel, workspace tabs, read-only fictional inputs | Dashboard: job-fit estimate computed in Python, document status and workflow progress |
+| ![Match results with an expanded matched qualification pairing a resume quote with the job requirement](docs/screenshots/skills-evidence.png) | ![Resume Builder checks flagging a number added during editing, next to the live A4 preview](docs/screenshots/fact-check.png) |
 | Evidence: every match quotes the resume and the job | Fact check after an edit added "Led a team of 50 engineers": the new number is flagged, but the overstated "led" is not, which is why a human approves every export |
-| ![Cover letter preview for the fictional candidate](docs/screenshots/cover-letter.png) | ![Analysis view in the dark theme](docs/screenshots/analysis-dark.png) |
-| Cover letter preview (sample) | Dark theme |
+| ![Cover letter editor beside a live document preview with word count](docs/screenshots/cover-letter.png) | ![Job Match results in the dark theme](docs/screenshots/analysis-dark.png) |
+| Cover letter: editor and live preview (sample) | Dark theme |
 
 ## Architecture
 
