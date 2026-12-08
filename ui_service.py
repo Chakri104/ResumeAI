@@ -20,7 +20,9 @@ Modes (Phase 10)
 app_mode.load_mode_config() decides between the PUBLIC DEMO (default: no AI requests, no
 PDF uploads) and PRIVATE LIVE mode (RESUMEAI_MODE=live). The check is repeated here in the
 service layer - every run_live_* function and extract_resume_pdf refuse in demo mode - so
-a UI bug cannot start a paid request. Live requests also check the per-session spending
+a UI bug cannot start a paid request. In an invite-only beta (RESUMEAI_MODE=beta, Phase 11)
+each of them also takes the signed-in `viewer` and refuses unless that viewer is invited;
+the default viewer is anonymous, so forgetting to pass it fails safe. Live requests also check the per-session spending
 limit against a conservative pre-request estimate (cost_estimates.py).
 
 Privacy and isolation
@@ -242,20 +244,28 @@ def escape_markdown(text: str) -> str:
     return _MARKDOWN_SPECIAL.sub(r"\\\1", text)
 
 
-def mode_config() -> app_mode.ModeConfig:
-    """The current mode, read from the server environment (never from the browser)."""
-    return app_mode.load_mode_config()
+def mode_config(viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> app_mode.ModeConfig:
+    """This session's mode: the server environment, plus (beta only) the signed-in viewer.
+
+    Nothing the browser sends can change it: the viewer comes from the signed sign-in cookie.
+    """
+    return app_mode.effective_config(app_mode.load_mode_config(), viewer)
 
 
-def config_status() -> tuple[Settings | None, list[str]]:
+def demo_reason(mode: app_mode.ModeConfig) -> str:
+    """Why live AI is off for this session (different wording in an invite-only beta)."""
+    return app_mode.BETA_DEMO_REASON if mode.is_beta else app_mode.DEMO_REASON
+
+
+def config_status(viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> tuple[Settings | None, list[str]]:
     """Return (settings, problems). Problems name variables only, never their values.
 
     In demo mode no settings are loaded at all: the API key is never read, so it cannot
     be used even if it happens to be present in the environment.
     """
-    mode = mode_config()
+    mode = mode_config(viewer)
     if mode.mode != "live":
-        return None, [*mode.problems, app_mode.DEMO_REASON]
+        return None, [*mode.problems, demo_reason(mode)]
     if mode.problems:
         return None, list(mode.problems)
     try:
@@ -280,13 +290,17 @@ def check_inputs(resume_text: str, job_text: str) -> UserError | None:
     return None
 
 
-def extract_resume_pdf(data: bytes, filename: str | None) -> DocumentOutcome:
+def extract_resume_pdf(data: bytes, filename: str | None,
+                       viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> DocumentOutcome:
     """Extract resume text from PDF bytes locally. No API request; never raises.
 
     The caller should drop its reference to `data` afterwards: only the extracted text
     and metadata (DocumentInfo) need to be kept.
     """
-    mode = mode_config()
+    mode = mode_config(viewer)
+    if mode.mode == "live" and mode.problems:
+        return DocumentOutcome(result=None, error=UserError(
+            "Live mode is misconfigured", " ".join(mode.problems), "warning"))
     if mode.mode != "live":
         return DocumentOutcome(result=None, error=UserError(
             _DOCUMENT_ERROR_TITLES["disabled"],
@@ -382,11 +396,12 @@ def estimate_cover_letter(resume_text: str, job_text: str, analysis_run: Analysi
         "cover_letter", resume_text, job_text, context=context, tailored=tailored, notes=notes), pricing)
 
 
-def live_blocker(worst_usd: float, spent_usd: float) -> UserError | None:
+def live_blocker(worst_usd: float, spent_usd: float,
+                 viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> UserError | None:
     """Why a paid request must not be sent now, or None. Checked BEFORE every request."""
-    mode = mode_config()
+    mode = mode_config(viewer)
     if mode.mode != "live":
-        return UserError("Live AI is switched off", app_mode.DEMO_REASON, "warning")
+        return UserError("Live AI is switched off", demo_reason(mode), "warning")
     if mode.problems:
         return UserError("Live mode is misconfigured", " ".join(mode.problems), "warning")
     budget = mode.session_budget_usd
@@ -404,7 +419,8 @@ def live_blocker(worst_usd: float, spent_usd: float) -> UserError | None:
 # Running analyses
 # ---------------------------------------------------------------------------
 def run_live_analysis(resume_text: str, job_text: str, settings: Settings | None, *,
-                      spent_usd: float = 0.0) -> AnalysisOutcome:
+                      spent_usd: float = 0.0,
+                      viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> AnalysisOutcome:
     """Run ONE live analysis with a private UsageTracker and never raise.
 
     Every exception becomes an AnalysisOutcome.error. Usage records are returned in
@@ -412,7 +428,7 @@ def run_live_analysis(resume_text: str, job_text: str, settings: Settings | None
     request) in demo mode or when the session spending limit could be exceeded;
     `spent_usd` is everything this session has already used, failed attempts included.
     """
-    blocked = live_blocker(estimate_analysis(resume_text, job_text, settings).worst_usd, spent_usd)
+    blocked = live_blocker(estimate_analysis(resume_text, job_text, settings).worst_usd, spent_usd, viewer)
     if blocked:
         return AnalysisOutcome(run=None, error=blocked)
     tracker = UsageTracker()  # private to this analysis - never the process-wide tracker
@@ -546,6 +562,7 @@ def run_live_generation(
     settings: Settings | None,
     *,
     spent_usd: float = 0.0,
+    viewer: app_mode.Viewer = app_mode.ANONYMOUS,
 ) -> GenerationOutcome:
     """Run ONE live generation (two sequential requests) with a private UsageTracker; never raise.
 
@@ -556,7 +573,8 @@ def run_live_generation(
     blocker = generation_blocker(resume_text, job_text, analysis_run)
     if blocker or analysis_run is None:
         return GenerationOutcome(run=None, error=UserError("Cannot generate yet", blocker or "", "warning"))
-    blocked = live_blocker(estimate_generation(resume_text, job_text, analysis_run, settings).worst_usd, spent_usd)
+    blocked = live_blocker(estimate_generation(resume_text, job_text, analysis_run, settings).worst_usd, spent_usd,
+                           viewer)
     if blocked:
         return GenerationOutcome(run=None, error=blocked)
     tracker = UsageTracker()  # private to this generation
@@ -566,7 +584,7 @@ def run_live_generation(
     def before_part(part, used_usd: float) -> None:  # type: ignore[no-untyped-def]
         worst = part_worst_usd(part.name, estimate_part_input_tokens(
             part.name, resume_text, job_text, context=context), pricing)
-        refused = live_blocker(worst, spent_usd + used_usd)
+        refused = live_blocker(worst, spent_usd + used_usd, viewer)
         if refused:
             raise GenerationBudgetStop(refused)
 
@@ -871,6 +889,7 @@ def run_live_cover_letter(
     settings: Settings | None,
     *,
     spent_usd: float = 0.0,
+    viewer: app_mode.Viewer = app_mode.ANONYMOUS,
 ) -> CoverLetterOutcome:
     """Run ONE live cover letter generation with a private UsageTracker and never raise."""
     blocker = cover_letter_blocker(resume_text, job_text, analysis_run, generation_run,
@@ -880,7 +899,7 @@ def run_live_cover_letter(
     tailored = tailored_resume_text(generation_run, resume_sections, style)
     worst = estimate_cover_letter(resume_text, job_text, analysis_run, tailored, preferences.user_context,
                                   settings).worst_usd
-    blocked = live_blocker(worst, spent_usd)
+    blocked = live_blocker(worst, spent_usd, viewer)
     if blocked:
         return CoverLetterOutcome(None, blocked)
     tracker = UsageTracker()

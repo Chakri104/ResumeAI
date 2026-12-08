@@ -265,7 +265,7 @@ def handle_upload() -> None:
         return
     _forget_document()
     st.session_state.resume_text = ""
-    outcome = svc.extract_resume_pdf(data, uploaded.name)
+    outcome = svc.extract_resume_pdf(data, uploaded.name, current_viewer())
     del data  # keep no copy of the bytes in this app
     if outcome.result is not None:
         st.session_state.resume_text = outcome.result.text
@@ -369,7 +369,7 @@ def execute_pending_analysis(settings: svc.Settings | None) -> None:
         with st.spinner("Analysing with Claude Sonnet 5.5. This can take up to a minute.", show_time=True):
             outcome = svc.run_live_analysis(
                 st.session_state.resume_text, st.session_state.job_text, settings,
-                spent_usd=_session_spent(),
+                spent_usd=_session_spent(), viewer=current_viewer(),
             )
             # Store immediately (no Streamlit element calls in between), so a billed
             # response is recorded even if the page is interrupted afterwards.
@@ -421,6 +421,7 @@ def execute_pending_generation(settings: svc.Settings | None) -> None:
             outcome = svc.run_live_generation(
                 st.session_state.resume_text, st.session_state.job_text,
                 st.session_state.analysis_run, preferences, settings, spent_usd=_session_spent(),
+                viewer=current_viewer(),
             )
             st.session_state.generation_usage.extend(outcome.usage)  # stored first: billed even on failure
             if outcome.run is not None:
@@ -556,6 +557,7 @@ def execute_pending_cover_letter(settings: svc.Settings | None) -> None:
                     st.session_state.analysis_run, st.session_state.generation_run,
                     _current_resume_sections(), st.session_state.gen_approved_hash,
                     st.session_state.gen_style, preferences, settings, spent_usd=_session_spent(),
+                    viewer=current_viewer(),
                 )
                 st.session_state.letter_usage.extend(outcome.usage)  # stored first: billed even on failure
                 if outcome.run is not None:
@@ -918,6 +920,61 @@ def render_assistant(ctx: ui_assistant.AssistantContext, settings: svc.Settings 
         st.caption(f"Built by {CREATOR}")
 
 
+# --- Invite-only beta: sign-in (Phase 11) -------------------------------------------------
+SIGN_IN_PROVIDER = "google"   # [auth.google] in .streamlit/secrets.toml (never committed)
+
+
+def current_viewer() -> app_mode.Viewer:
+    """The signed-in visitor from Streamlit's OIDC sign-in, or anonymous.
+
+    st.user comes from a cookie signed with the server's cookie secret, so a browser cannot
+    forge it. Only `email` and `email_verified` are used; nothing is stored or logged.
+    """
+    try:
+        user = st.user.to_dict()
+    except Exception:  # noqa: BLE001 - sign-in not configured: treat as anonymous (fail safe)
+        return app_mode.ANONYMOUS
+    email = user.get("email")
+    # Exact checks: signed in through OUR provider (not a header or another provider) with a real email.
+    if (user.get("is_logged_in") is not True or user.get("provider") != SIGN_IN_PROVIDER
+            or not isinstance(email, str) or not email.strip()):
+        return app_mode.ANONYMOUS
+    return app_mode.Viewer(email=email.strip(), email_verified=user.get("email_verified") is True)
+
+
+def sign_in_configured() -> bool:
+    """True when the [auth] secrets for the sign-in provider exist (names checked, not values)."""
+    try:
+        auth = st.secrets.get("auth")
+        return bool(auth) and SIGN_IN_PROVIDER in auth
+    except Exception:  # noqa: BLE001 - no secrets file at all
+        return False
+
+
+def _sign_in() -> None:
+    st.login(SIGN_IN_PROVIDER)
+
+
+def render_beta_account() -> None:
+    """Sign-in / sign-out controls for the invite-only beta (header bar)."""
+    if not VIEWER.signed_in:
+        st.button("Sign in", key="beta_sign_in", icon=":material/login:", on_click=_sign_in,
+                  disabled=not sign_in_configured(),
+                  help=("Invited beta users: sign in with Google to use live AI." if sign_in_configured()
+                        else "Sign-in is not configured on this server."))
+        return
+    with st.popover("Account", icon=":material/account_circle:", key="beta_account"):
+        st.caption(f"Signed in as {svc.escape_markdown(VIEWER.email or '')}")
+        if MODE.invited:
+            st.caption("You are on the beta invite list: live AI is on for you.")
+        elif not VIEWER.email_verified:
+            st.caption("Your sign-in provider has not verified this email address, so live AI stays off.")
+        else:
+            st.caption("This account is not on the beta invite list, so you get the free demo. "
+                       "Ask the ResumeAI owner for an invitation.")
+        st.button("Sign out", key="beta_sign_out", icon=":material/logout:", on_click=st.logout)
+
+
 # --- Header bar and workspace navigation ---------------------------------------------------
 def render_topbar(settings: svc.Settings | None, problems: list[str], pending: bool) -> None:
     with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute",
@@ -925,8 +982,12 @@ def render_topbar(settings: svc.Settings | None, problems: list[str], pending: b
         with st.container(horizontal=True, vertical_alignment="center", width="content", key="rai-brand"):
             st.title("ResumeAI", anchor=False)
         with st.container(horizontal=True, vertical_alignment="center", width="content", gap="small"):
+            if MODE.is_beta:
+                render_beta_account()
             if MODE.mode != "live":
                 st.badge("Public demo", icon=":material/public:", color="green")
+            elif MODE.is_beta and not problems:
+                st.badge("Beta", icon=":material/lock:", color="green")
             elif problems:
                 st.badge("Private workspace · not configured", icon=":material/warning:", color="orange")
             else:
@@ -937,7 +998,10 @@ def render_topbar(settings: svc.Settings | None, problems: list[str], pending: b
 
 def render_settings(settings: svc.Settings | None, problems: list[str]) -> None:
     st.markdown("**Mode**")
-    if MODE.mode != "live":
+    if MODE.mode != "live" and MODE.is_beta:
+        st.caption("Public demo: fictional sample documents and hand-written results. "
+                   + app_mode.BETA_DEMO_REASON)
+    elif MODE.mode != "live":
         st.caption("Public demo: fictional sample documents and hand-written results. Live AI and PDF "
                    "upload are available only when you run ResumeAI privately with your own API key.")
     elif problems:
@@ -1587,9 +1651,12 @@ def render_job_match(settings: svc.Settings | None, problems: list[str], pending
             "This public demo makes **no AI requests**. Click **View offline demo** to "
             "explore a complete, hand-written example (analysis, tailored resume and cover letter) for a "
             "fictional candidate: edit it, see the fact checks update, approve it and download PDF or TXT "
-            "files. The sample results are illustrative examples, not live Claude output. PDF upload and "
-            "live AI are available only when you run ResumeAI privately with your own API key (see the "
-            "README). The resume and job description are fixed fictional samples; please do not type "
+            "files. The sample results are illustrative examples, not live Claude output. "
+            + ("Live AI and PDF upload are for invited beta users: sign in with the Google account you "
+               "were invited with. " if MODE.is_beta else
+               "PDF upload and live AI are available only when you run ResumeAI privately with your own "
+               "API key (see the README). ")
+            + "The resume and job description are fixed fictional samples; please do not type "
             "personal information.",
             title="Public demo mode", icon=":material/public:",
         )
@@ -2335,10 +2402,11 @@ def render_review_view(ctx: ui_assistant.AssistantContext, rstate: ResumeState |
 
 
 # --- Page ---------------------------------------------------------------------------
-MODE = svc.mode_config()   # from the server environment only; see app_mode.py
+VIEWER = current_viewer()  # beta only: the signed-in visitor (from the signed sign-in cookie)
+MODE = svc.mode_config(VIEWER)   # from the server environment (+ invite list); see app_mode.py
 # Public demo: visitors cannot type their own documents or notes (fictional samples only).
 DEMO_READ_ONLY = MODE.mode != "live"
-settings, problems = svc.config_status()
+settings, problems = svc.config_status(VIEWER)
 # Any request in progress (analysis or generation) disables every control.
 pending: bool = _busy()
 

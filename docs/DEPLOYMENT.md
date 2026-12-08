@@ -137,6 +137,41 @@ running code. Private live use stays on your own machine: never add an API key t
 hosted app. Live mode has no authentication, and its session limit resets with each new
 browser session.
 
+## 4b. Invite-only beta (Phase 11, in progress: do not deploy until the phase is complete)
+
+`RESUMEAI_MODE=beta`: every visitor gets the public demo; a visitor who signs in with Google
+and whose **verified** email is in `RESUMEAI_BETA_EMAILS` gets live mode. Setup:
+
+1. Google Cloud Console → APIs & Services → create an **OAuth client ID** (type "Web
+   application"). Authorised redirect URI: `https://<your-app>.streamlit.app/oauth2callback`
+   (locally `http://localhost:8501/oauth2callback`). Keep the consent screen in **Testing** and
+   add each invitee as a test user (up to 100): Google then refuses everyone else as well.
+2. Secrets (Streamlit Cloud → app → Settings → Secrets; locally `.streamlit/secrets.toml`,
+   git-ignored). Root-level keys become environment variables:
+
+   ```toml
+   RESUMEAI_MODE = "beta"
+   RESUMEAI_BETA_EMAILS = "friend@example.com, classmate@example.com"
+   ANTHROPIC_API_KEY = "..."
+   ANTHROPIC_MODEL = "claude-sonnet-5-5"
+
+   [auth]
+   redirect_uri = "https://<your-app>.streamlit.app/oauth2callback"
+   cookie_secret = "<long random string>"
+
+   [auth.google]
+   client_id = "..."
+   client_secret = "..."
+   server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+   ```
+
+3. Set the Anthropic Console spend limit (section 5) **before** adding the API key.
+4. Never set `server.trustedUserHeaders` in a beta deployment: it lets request headers fill in
+   the signed-in identity.
+
+The per-session spending limit still resets with each browser session; the server-side,
+per-user limit is Phase 11 step 2. Until it exists, do not deploy beta mode.
+
 ## 5. Provider-side spending limit (do this before any live use)
 
 Steps from Anthropic's documentation (`/docs/en/api/rate-limits` and

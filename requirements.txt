@@ -10,3 +10,6 @@ pymupdf==1.28.2
 # PDF export (Phase 8). BSD licence. Uses the Bitstream Vera fonts bundled inside the
 # reportlab package (redistributable licence, see THIRD_PARTY_NOTICES.md).
 reportlab==5.1.3
+# Sign-in for the invite-only beta (Phase 11): Streamlit's st.login needs Authlib (BSD-3-Clause).
+# Pulls in cryptography (Apache-2.0 OR BSD-3-Clause), cffi (MIT-0), pycparser and joserfc (BSD-3-Clause).
+Authlib==1.9.11

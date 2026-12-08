@@ -22,7 +22,7 @@ and work one phase at a time. Stop for approval between phases.
 | `app.py` | Streamlit UI only: layout, session state, callbacks. No business logic; calls `ui_service`. |
 | `ui_assistant.py` | Premium UI: workspace `VIEWS`, assistant `ACTIONS`, `AssistantContext`, `reply()`, `welcome()`, `workflow_steps()`. Deterministic text from session data only (no AI request, no invented numbers), untrusted text escaped. No Streamlit. |
 | `ui_style.py` | `inject_styles(active_view)`: static CSS scoped to `.st-key-rai-*` / `.st-key-view-*` containers (header bar, white workspace, pastel cards, paper previews), `light-dark()` colours, reduced motion. Inactive views are hidden with CSS, never skipped, so widgets keep their state. Never contains user text. |
-| `app_mode.py` | Phase 10: `load_mode_config()` -> `ModeConfig` from env only (`RESUMEAI_MODE` demo/live, `RESUMEAI_SESSION_BUDGET_USD`, `RESUMEAI_PDF_ISOLATION`). Fails safe to demo. |
+| `app_mode.py` | Phase 10/11: `load_mode_config()` -> `ModeConfig` from env only (`RESUMEAI_MODE` demo/live/beta, `RESUMEAI_SESSION_BUDGET_USD`, `RESUMEAI_PDF_ISOLATION`, `RESUMEAI_BETA_EMAILS`); `Viewer`, `effective_config()`, `is_invited()`. Fails safe to demo. |
 | `cost_estimates.py` | Pre-request cost estimates (`estimate_input_tokens`, `estimate`, `CONFIGS`) shared by the app's spending limit and `evaluations/costs.py`. |
 | `pdf_worker.py` | `extract_pdf_isolated()`: runs `extract_pdf_text` in a child process (`python -I`), timeout, rlimits, stripped env (no API key). Not a sandbox. |
 | `ui_service.py` | Frontend service layer (no Streamlit import): `run_live_analysis`, `extract_resume_pdf`, `load_demo_run`, `friendly_error`, `fingerprint`, `escape_markdown`, `PDF_LIMITS`. |
@@ -63,7 +63,8 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 7. AI resume generation  <- complete
 8. PDF export (reportlab) and cover letter generation  <- complete
 9. Testing and evaluation  <- complete (framework; live results pending)
-10. Production readiness, security hardening, GitHub preparation  <- complete locally (publishing/deploy pending approval)
+10. Production readiness, security hardening, GitHub preparation  <- complete (public demo deployed)
+11. Invite-only beta for real users  <- in progress (step 1 of 5: sign-in + invite list)
 
 ## Model decision: Claude Sonnet 5.5 only
 
@@ -309,6 +310,25 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
   sample tailored resume/letter stay editable for the approval demo.
 - Docs: `README.md` (portfolio), `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md` (commands + checklist),
   `docs/DEVELOPMENT_GUIDE.md` (detailed phase notes), `docs/INTERVIEW_PREP.md`.
+
+## Invite-only beta rules (Phase 11)
+
+- Decided 2026-12-08: free invite-only beta, owner pays the API, ~20-50 invited users in India/US/UK
+  (design to UK GDPR + India DPDP Act), under $10/month. Steps: 1 sign-in + invite list, 2 server-side
+  per-user/global limits (free-tier Postgres, hashed email + date + cost only, never resume text),
+  3 privacy notice + consent + data deletion, 4 quality fixes + small paid eval, 5 deploy. Approval
+  between steps; do not deploy beta mode before step 2 exists.
+- `RESUMEAI_MODE=beta`: `load_mode_config()` is never live for beta; `effective_config(config, viewer)`
+  gives live only to a signed-in viewer whose `email_verified` is True and whose email is in
+  `RESUMEAI_BETA_EMAILS` (case-insensitive). Everyone else gets the demo with no problems shown.
+- The viewer comes only from `st.user` (Streamlit OIDC, provider `google`, `[auth.google]` in
+  `.streamlit/secrets.toml`). Never accept identity from widgets, query parameters or headers.
+- Every gated service function (`config_status`, `live_blocker`, `run_live_*`, `extract_resume_pdf`)
+  takes `viewer=` and defaults to anonymous (fail safe). The app passes `current_viewer()` at the call
+  site. Keep the UI and service checks both.
+- Never render or log the invite list or other users' emails; show only the viewer's own email.
+- `current_viewer()` requires `is_logged_in is True` and `provider == "google"`. Never set
+  `server.trustedUserHeaders` (it lets request headers fill `st.user`) in a beta deployment.
 
 ## Cost control (budget: $5)
 

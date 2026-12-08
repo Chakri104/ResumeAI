@@ -81,6 +81,14 @@ _CSS = """
   color: #FFFFFF;
 }
 .st-key-rai-topbar button p { color: inherit; }
+/* Disabled header buttons (e.g. Sign in when sign-in is not configured): still legible on the
+   green bar (about 8:1), but visibly inactive. */
+.st-key-rai-topbar button:disabled {
+  color: rgba(255, 255, 255, 0.72);
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.2);
+  border-style: dashed;
+}
 /* Mode badge: a light translucent chip, so it stays visible on the green bar in both themes.
    !important because Streamlit sets the badge colours as inline styles. */
 .st-key-rai-topbar .stMarkdownBadge {

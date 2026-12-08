@@ -27,6 +27,7 @@ exactly the published commit.
 | python-dotenv | 1.2.4 | BSD-3-Clause | reads `.env` locally |
 | **pymupdf** | 1.28.2 | **AGPL-3.0 or Artifex commercial** | PDF text extraction (bundles MuPDF) |
 | reportlab | 5.1.3 | BSD | PDF export |
+| Authlib | 1.9.11 | BSD-3-Clause | sign-in for the invite-only beta (Streamlit `st.login`) |
 
 ¹ Confirmed from the package's own `LICENSE` and `License: Apache-2.0` metadata. Its
 `LICENSE-MIT` file notes that versions before 2.0.0 were MIT.
@@ -37,7 +38,8 @@ Development only (`requirements-dev.txt`): pytest 9.2.0 (MIT) and pip-audit 2.10
 
 ## Transitive dependencies
 
-All other installed packages (52 in total, including the ones above) use permissive
+All other installed packages (52 in total before Phase 11, including the ones above; Phase 11
+adds Authlib, joserfc, cryptography, cffi and pycparser) use permissive
 licences: MIT, BSD-2/3-Clause, Apache-2.0, PSF-2.0, MIT-CMU (pillow), MPL-2.0 (certifi,
 which is file-level copyleft and applies only if certifi's own files are modified) and the
 numpy bundle (BSD-3-Clause, 0BSD, MIT, Zlib, CC0-1.0). **PyMuPDF is the only strong
@@ -59,8 +61,10 @@ the licence permits that.
 | streamlit, pyarrow, pydeck, opentelemetry-api, python-multipart, requests, tzdata, pip-audit | Apache-2.0 | yes (one way) | the FSF lists Apache-2.0 as compatible with GPLv3 and AGPLv3 |
 | anthropic | Apache-2.0 | yes | as above |
 | pydantic, pydantic-core, anyio, attrs, jiter, jsonschema, urllib3, pytest and others | MIT | yes | permissive |
-| python-dotenv, reportlab, starlette, uvicorn, click, pandas, numpy, idna, httpx2, jinja2, markupsafe, protobuf and others | BSD-2/3-Clause | yes | permissive |
+| python-dotenv, reportlab, Authlib, joserfc, pycparser, starlette, uvicorn, click, pandas, numpy, idna, httpx2, jinja2, markupsafe, protobuf and others | BSD-2/3-Clause | yes | permissive |
 | typing-extensions | PSF-2.0 | yes | GPL-compatible permissive licence |
+| cryptography (Authlib dependency) | Apache-2.0 OR BSD-3-Clause | yes | permissive; either option is compatible |
+| cffi (Authlib dependency) | MIT-0 | yes | permissive |
 | pillow | MIT-CMU (HPND) | yes | permissive |
 | certifi | MPL-2.0 | yes | MPL-2.0 allows combination with GPL-family licences (no "Incompatible With Secondary Licenses" notice) |
 | numpy bundled parts | 0BSD, Zlib, CC0-1.0 | yes | permissive or public domain |
