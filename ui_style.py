@@ -37,7 +37,11 @@ _CSS = """
   --rai-blue: light-dark(#E6F0FA, #15222F);
   --rai-mint: light-dark(#E4F2EA, #14261F);
   --rai-amber: light-dark(#C08A2E, #E0B25C);
+  --rai-avatar: light-dark(#15382E, #2F6B50);
 }
+
+/* Less empty space above the header bar (Streamlit's toolbar row stays clear of it) */
+.stMainBlockContainer { padding-top: 3.75rem; }
 
 /* Header bar ------------------------------------------------------------------ */
 .st-key-rai-topbar {
@@ -77,6 +81,13 @@ _CSS = """
   color: #FFFFFF;
 }
 .st-key-rai-topbar button p { color: inherit; }
+/* Mode badge: a light translucent chip, so it stays visible on the green bar in both themes.
+   !important because Streamlit sets the badge colours as inline styles. */
+.st-key-rai-topbar .stMarkdownBadge {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  color: #FFFFFF !important;
+}
 
 /* Workspace ------------------------------------------------------------------- */
 .st-key-rai-workspace {
@@ -86,14 +97,18 @@ _CSS = """
   box-shadow: 0 1px 2px rgba(23, 34, 31, 0.04), 0 10px 30px rgba(23, 34, 31, 0.05);
 }
 .st-key-rai-navrow {
+  flex-wrap: nowrap;
   border-bottom: 1px solid var(--rai-line);
   padding-bottom: 0.7rem;
   margin-bottom: 0.6rem;
 }
 .st-key-rai-workspace h2 { letter-spacing: -0.015em; padding-top: 0.35rem; }
 
-/* Workspace navigation: a radio group (role="radio", aria-checked) styled as tabs */
-.st-key-view [role="radiogroup"] { flex-wrap: wrap; overflow: visible; gap: 0.25rem; }
+/* Workspace navigation: a radio group (role="radio", aria-checked) styled as tabs.
+   The tabs wrap inside their own box, so the avatar always stays on the first row. */
+.st-key-rai-navrow > .st-key-view { flex: 1 1 auto; min-width: 0; }
+.st-key-rai-navrow > :has(> .st-key-rai-avatar) { flex: 0 0 auto; align-self: flex-start; margin-top: -0.15rem; }
+.st-key-view [role="radiogroup"] { flex-wrap: wrap; overflow: visible; gap: 0.25rem; min-width: 0; }
 .st-key-view [role="radio"] {
   border: 0;
   border-radius: 8px;
@@ -101,14 +116,17 @@ _CSS = """
   color: var(--rai-muted);
   padding: 0.35rem 0.8rem;
 }
-.st-key-view [role="radio"]:not(:disabled):hover { background: light-dark(#F1F0EB, #1B2320); color: inherit; }
-.st-key-view [role="radio"][aria-checked="true"] {
+.st-key-view [role="radio"]:not(:disabled):not([aria-checked="true"]):hover { background: light-dark(#F1F0EB, #1B2320); color: inherit; }
+/* The active tab keeps its mint highlight on hover (outranks Streamlit's selected-hover rule) */
+.stApp .st-key-view [role="radiogroup"] [role="radio"][aria-checked="true"] {
   background: var(--rai-mint);
   color: light-dark(#15382E, #CDE8DA);
   font-weight: 600;
 }
-/* Selected segmented options and tabs: readable in both themes */
-.stApp :is([role="radio"][aria-checked="true"], [role="tab"][aria-selected="true"]) {
+/* Selected segmented options, pills and tabs: readable in both themes. The extra
+   radiogroup step outranks Streamlit's own selected-pill colour (about 2.3:1 in dark). */
+.stApp :is([role="radio"][aria-checked="true"], [role="tab"][aria-selected="true"]),
+.stApp [role="radiogroup"] [role="radio"][aria-checked="true"] {
   color: light-dark(#15382E, #CDE8DA);
 }
 .st-key-rai-workspace h3 { letter-spacing: -0.01em; }
@@ -120,8 +138,8 @@ _CSS = """
   min-height: 0;
   border-radius: 50%;
   padding: 0;
-  background: var(--rai-forest);
-  border-color: var(--rai-forest);
+  background: var(--rai-avatar);
+  border-color: var(--rai-avatar);
   color: #FFFFFF;
   font-weight: 600;
 }
@@ -133,7 +151,7 @@ _CSS = """
   display: grid;
   place-items: center;
   margin: 0;
-  background: var(--rai-forest);
+  background: var(--rai-avatar);
   color: #FFFFFF;
   font-size: 1.35rem;
   font-weight: 600;
@@ -154,6 +172,11 @@ _CSS = """
   box-shadow: 0 6px 18px rgba(23, 34, 31, 0.07);
 }
 [class*="st-key-rai-panel"] { border-radius: 16px; }
+
+/* Dashboard row: score card and status cards share a row (5:7) and stack when the
+   workspace is too narrow for both (tablets with the assistant panel open, phones). */
+.st-key-rai-dash-row > :has(> .st-key-rai-dash-score) { flex: 5 1 0; min-width: min(100%, 16rem); }
+.st-key-rai-dash-row > :has(> .st-key-rai-dash-cards) { flex: 7 1 0; min-width: min(100%, 22rem); }
 
 /* Missing requirements: restrained amber accent */
 [class*="st-key-rai-missing-"] {

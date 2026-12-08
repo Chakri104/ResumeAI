@@ -833,6 +833,20 @@ def render_assistant(ctx: ui_assistant.AssistantContext, settings: svc.Settings 
         with st.chat_message("assistant", avatar=":material/explore:"):
             st.markdown(ui_assistant.welcome(ctx))
 
+        # Latest replies sit right under the welcome message so they are visible without scrolling.
+        log: list[dict[str, str]] = st.session_state.assistant_log
+        if log:
+            with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
+                label("Activity", "rai-label-activity")
+                st.button("Clear", key="clear_activity", type="tertiary", icon=":material/close:",
+                          on_click=clear_activity, disabled=pending)
+            with st.container(height=380 if len(log) > 1 else "content", autoscroll=True):
+                for entry in log:
+                    with st.chat_message("user", avatar=":material/person:"):
+                        st.markdown(entry["action"])
+                    with st.chat_message("assistant", avatar=":material/explore:"):
+                        st.markdown(entry["reply"])
+
         steps = ui_assistant.workflow_steps(ctx)
         done = sum(1 for *_, is_done in steps if is_done)
         upcoming = ui_assistant.next_step(ctx)
@@ -852,18 +866,6 @@ def render_assistant(ctx: ui_assistant.AssistantContext, settings: svc.Settings 
                 st.button(text, key=f"assist_{key}", icon=icon, on_click=assist, args=(key,),
                           disabled=pending, width="stretch", help=f"Explains this from your session data and opens {VIEWS[view]}.")
 
-        log: list[dict[str, str]] = st.session_state.assistant_log
-        if log:
-            with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
-                label("Activity", "rai-label-activity")
-                st.button("Clear", key="clear_activity", type="tertiary", icon=":material/close:",
-                          on_click=clear_activity, disabled=pending)
-            with st.container(height=380 if len(log) > 1 else "content", autoscroll=True):
-                for entry in log:
-                    with st.chat_message("user", avatar=":material/person:"):
-                        st.markdown(entry["action"])
-                    with st.chat_message("assistant", avatar=":material/explore:"):
-                        st.markdown(entry["reply"])
         st.caption("The assistant explains your session's own results. It never calls an AI service.")
 
         label("Session", "rai-label-session")
@@ -946,7 +948,7 @@ def render_settings(settings: svc.Settings | None, problems: list[str]) -> None:
                    f"{format_cost(MODE.session_budget_usd)}, of which {format_cost(_session_spent())} is used "
                    "(estimates; the Anthropic Console shows billing).")
     st.markdown("**Appearance**")
-    st.caption("Switch between light and dark from the app menu (⋮, top right) → Settings.")
+    st.caption("Switch between light, dark and your system setting from the app menu (⋮, top right).")
     st.markdown("**Your data**")
     st.caption("Everything stays in this browser tab's session and is cleared by New session or by "
                "closing the tab. Nothing is saved to disk.")
@@ -989,18 +991,30 @@ def render_pending_banner() -> None:
 
 # --- Charts --------------------------------------------------------------------------------
 def render_score_ring(score: int, *, key: str, height: int = 180) -> None:
-    """The overall job-fit estimate as a ring (0-100)."""
+    """The overall job-fit estimate as a ring (0-100).
+
+    ECharts `media` rules shrink the number and drop the "out of 100" label when the chart is
+    narrow, so the text never overlaps the ring (the alt text still gives the full value).
+    """
     st.echarts_chart(
-        {"series": [{
-            "type": "gauge", "startAngle": 90, "endAngle": -270, "min": 0, "max": 100, "radius": "90%",
-            "pointer": {"show": False},
-            "progress": {"show": True, "roundCap": True, "width": 12, "itemStyle": {"color": "#36785B"}},
-            "axisLine": {"lineStyle": {"width": 12, "color": [[1, "rgba(124, 133, 143, 0.2)"]]}},
-            "splitLine": {"show": False}, "axisTick": {"show": False}, "axisLabel": {"show": False},
-            "title": {"show": True, "offsetCenter": [0, "30%"], "fontSize": 12},
-            "detail": {"offsetCenter": [0, "-4%"], "fontSize": 32, "fontWeight": 600, "formatter": "{value}"},
-            "data": [{"value": score, "name": "out of 100"}],
-        }]},
+        {
+            "baseOption": {"series": [{
+                "type": "gauge", "startAngle": 90, "endAngle": -270, "min": 0, "max": 100, "radius": "90%",
+                "pointer": {"show": False},
+                "progress": {"show": True, "roundCap": True, "width": 12, "itemStyle": {"color": "#36785B"}},
+                "axisLine": {"lineStyle": {"width": 12, "color": [[1, "rgba(124, 133, 143, 0.2)"]]}},
+                "splitLine": {"show": False}, "axisTick": {"show": False}, "axisLabel": {"show": False},
+                "title": {"show": True, "offsetCenter": [0, "30%"], "fontSize": 12},
+                "detail": {"offsetCenter": [0, "-4%"], "fontSize": 32, "fontWeight": 600, "formatter": "{value}"},
+                "data": [{"value": score, "name": "out of 100"}],
+            }]},
+            "media": [
+                {"query": {"maxWidth": 170}, "option": {"series": [{
+                    "progress": {"width": 8}, "axisLine": {"lineStyle": {"width": 8}},
+                    "title": {"show": False}, "detail": {"offsetCenter": [0, 0], "fontSize": 22},
+                }]}},
+            ],
+        },
         height=height, key=key, alt=f"Job-fit estimate: {score} out of 100",
     )
 
@@ -1098,49 +1112,51 @@ def render_dashboard(ctx: ui_assistant.AssistantContext, rstate: ResumeState | N
                       on_click=go, args=(upcoming[1],), disabled=pending)
 
 
-    score_col, cards_col = st.columns([5, 7], gap="medium")
-    with score_col:
-        with st.container(border=True, key="rai-card-mint", height="stretch"):
-            st.caption("Latest job match")
-            if result is None:
-                st.markdown("**Not analysed yet**")
-                st.caption("Your job-fit estimate appears here after an analysis. Nothing is estimated before that.")
-                st.button("Open Job Match", key="dash_match_empty", icon=":material/arrow_forward:",
-                          on_click=go, args=("job-match",), disabled=pending)
-            else:
-                render_score_ring(result.final_score, key="ring_dashboard", height=190)
-                analysis = result.analysis
-                st.caption(f"{len(analysis.matched_skills)} matched · {len(analysis.missing_skills)} not "
-                           "evidenced · custom estimate, not an ATS score"
-                           + (" · out of date" if ctx.analysis_stale else ""))
-                st.button("Explain this score", key="dash_explain", icon=":material/donut_large:",
-                          on_click=assist, args=("score",), disabled=pending)
-    with cards_col:
-        steps = ui_assistant.workflow_steps(ctx)
-        done = sum(1 for *_, is_done in steps if is_done)
-        with st.grid(2, gap="medium"):
-            status_card("rai-card-lavender", "Tailored resume", ctx.resume.label,
-                        (f"{ctx.resume.flagged_count} flagged item(s) · {svc.STYLE_LABELS[st.session_state.gen_style]}"
-                         if ctx.resume.exists else "Written from your resume after an analysis."),
-                        "resume", pending)
-            status_card("rai-card-yellow", "Cover letter", ctx.letter.label,
-                        (f"{lstate.words} words · {ctx.letter.flagged_count} flagged item(s)" if lstate
-                         else "Needs an approved tailored resume first."), "letter", pending)
-            with st.container(border=True, key="rai-card-blue", height="stretch"):
-                st.caption("Workflow")
-                st.markdown(f"**{done} of {len(steps)} steps complete**")
-                st.markdown(" ".join(":material/check_circle:" if is_done else ":gray[:material/radio_button_unchecked:]"
-                                     for *_, is_done in steps))
-                st.caption(f"Next: {upcoming[0].lower()}." if upcoming else "All steps are complete.")
-            evidence_errors = len(result.evidence_errors) if result else 0
-            status_card(
-                "rai-panel-evidence", "Evidence checks",
-                ("Not run yet" if result is None else
-                 f"{evidence_errors} quote(s) not found" if evidence_errors else "All quotes found"),
-                ("Every cited quote is compared with your documents." if result is None else
-                 "Quotes exist in your documents; that does not prove a claim is accurate."),
-                "review", pending,
-            )
+    # A wrapping row (not st.columns): the score card and the status cards stack when the
+    # workspace is narrow, e.g. on a tablet with the assistant panel open (ui_style.py).
+    with st.container(horizontal=True, gap="medium", key="rai-dash-row"):
+        with st.container(key="rai-dash-score", height="stretch"):
+            with st.container(border=True, key="rai-card-mint", height="stretch"):
+                st.caption("Latest job match")
+                if result is None:
+                    st.markdown("**Not analysed yet**")
+                    st.caption("Your job-fit estimate appears here after an analysis. Nothing is estimated before that.")
+                    st.button("Open Job Match", key="dash_match_empty", icon=":material/arrow_forward:",
+                              on_click=go, args=("job-match",), disabled=pending)
+                else:
+                    render_score_ring(result.final_score, key="ring_dashboard", height=190)
+                    analysis = result.analysis
+                    st.caption(f"{len(analysis.matched_skills)} matched · {len(analysis.missing_skills)} not "
+                               "evidenced · custom estimate, not an ATS score"
+                               + (" · out of date" if ctx.analysis_stale else ""))
+                    st.button("Explain this score", key="dash_explain", icon=":material/donut_large:",
+                              on_click=assist, args=("score",), disabled=pending)
+        with st.container(key="rai-dash-cards"):
+            steps = ui_assistant.workflow_steps(ctx)
+            done = sum(1 for *_, is_done in steps if is_done)
+            with st.grid(2, gap="medium"):
+                status_card("rai-card-lavender", "Tailored resume", ctx.resume.label,
+                            (f"{ctx.resume.flagged_count} flagged item(s) · {svc.STYLE_LABELS[st.session_state.gen_style]}"
+                             if ctx.resume.exists else "Written from your resume after an analysis."),
+                            "resume", pending)
+                status_card("rai-card-yellow", "Cover letter", ctx.letter.label,
+                            (f"{lstate.words} words · {ctx.letter.flagged_count} flagged item(s)" if lstate
+                             else "Needs an approved tailored resume first."), "letter", pending)
+                with st.container(border=True, key="rai-card-blue", height="stretch"):
+                    st.caption("Workflow")
+                    st.markdown(f"**{done} of {len(steps)} steps complete**")
+                    st.markdown(" ".join(":material/check_circle:" if is_done else ":gray[:material/radio_button_unchecked:]"
+                                         for *_, is_done in steps))
+                    st.caption(f"Next: {upcoming[0].lower()}." if upcoming else "All steps are complete.")
+                evidence_errors = len(result.evidence_errors) if result else 0
+                status_card(
+                    "rai-panel-evidence", "Evidence checks",
+                    ("Not run yet" if result is None else
+                     f"{evidence_errors} quote(s) not found" if evidence_errors else "All quotes found"),
+                    ("Every cited quote is compared with your documents." if result is None else
+                     "Quotes exist in your documents; that does not prove a claim is accurate."),
+                    "review", pending,
+                )
 
     skills_col, activity_col = st.columns([7, 5], gap="medium")
     with skills_col:
@@ -1202,7 +1218,7 @@ def render_profile(ctx: ui_assistant.AssistantContext, rstate: ResumeState | Non
                        "demo choose View offline demo in Job Match.")
             st.button("Open Resume Builder", key="profile_open_builder", icon=":material/arrow_forward:",
                       on_click=go, args=("resume",), disabled=pending)
-    main_col, side_col = st.columns([7, 5], gap="large")
+    main_col, side_col = st.columns([7, 5], gap="medium")
     with main_col:
         if usable is not None:
             render_profile_sections(usable, shown, pending)
@@ -2292,9 +2308,9 @@ def render_review_view(ctx: ui_assistant.AssistantContext, rstate: ResumeState |
                 st.markdown(f"**{errors} quote(s) not found**" if errors else "**All quotes found**")
                 st.caption(f"{len(result.evidence_warnings)} warning(s) · see Evidence in Job Match.")
 
-    resume_col, letter_col = st.columns(2, gap="large")
+    resume_col, letter_col = st.columns(2, gap="medium")
     with resume_col:
-        with st.container(border=True, key="rai-panel-review-resume"):
+        with st.container(border=True, key="rai-panel-review-resume", height="stretch"):
             with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
                 st.subheader("Tailored resume", anchor=False)
                 if rstate is not None:
@@ -2305,7 +2321,7 @@ def render_review_view(ctx: ui_assistant.AssistantContext, rstate: ResumeState |
                 render_check_summary(rstate.counts, rstate.checks)
                 render_review(rstate, busy)
     with letter_col:
-        with st.container(border=True, key="rai-panel-review-letter"):
+        with st.container(border=True, key="rai-panel-review-letter", height="stretch"):
             with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
                 st.subheader("Cover letter", anchor=False)
                 if lstate is not None:

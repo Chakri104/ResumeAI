@@ -4,6 +4,8 @@
 # Never show exception messages or tracebacks in the browser: they could reveal
 # internal details. Full details still go to the server console for debugging.
 showErrorDetails = "none"
+# "viewer" hides the developer "Deploy" button; the ⋮ menu keeps the theme switch ("minimal" drops it).
+toolbarMode = "viewer"
 
 [server]
 # Largest upload accepted by any file uploader, in MB. document_parser.py enforces the
@@ -15,8 +17,8 @@ maxUploadSize = 10
 gatherUsageStats = false
 
 # --- Theme: warm paper page, white workspace, forest-green brand ---------------------
-# Light and dark are both defined, so visitors keep the appearance switch (app menu ->
-# Settings). Text colours reach at least 4.5:1 on their backgrounds (white on the forest
+# Light and dark are both defined, so visitors keep the appearance switch (the ⋮ app
+# menu). Text colours reach at least 4.5:1 on their backgrounds (white on the forest
 # green 12.8:1). Layout polish that the theme cannot express lives in ui_style.py.
 # Fonts are loaded by the visitor's browser from Google Fonts; no document data is sent.
 [theme]

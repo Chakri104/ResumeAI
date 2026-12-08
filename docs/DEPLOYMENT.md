@@ -128,7 +128,7 @@ change; free hosting is not guaranteed.
      Generate are disabled
    - View offline demo → edit → fact check → approve → Prepare PDF → PDF and TXT downloads
    - the footer shows the AGPL notice and a working **Source code** link to the same commit
-   - light and dark themes (app menu → Settings), and a phone-sized window
+   - light and dark themes (⋮ app menu), and a phone-sized window
 6. Open the app's logs in the Cloud console: there should be no errors and no document text.
 7. Add the app URL to the GitHub "About" box and the README.
 
