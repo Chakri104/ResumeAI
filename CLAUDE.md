@@ -24,6 +24,7 @@ and work one phase at a time. Stop for approval between phases.
 | `ui_style.py` | `inject_styles(active_view)`: static CSS scoped to `.st-key-rai-*` / `.st-key-view-*` containers (header bar, white workspace, pastel cards, paper previews), `light-dark()` colours, reduced motion. Inactive views are hidden with CSS, never skipped, so widgets keep their state. Never contains user text. |
 | `app_mode.py` | Phase 10/11: `load_mode_config()` -> `ModeConfig` from env only (`RESUMEAI_MODE` demo/live/beta, `RESUMEAI_SESSION_BUDGET_USD`, `RESUMEAI_PDF_ISOLATION`, `RESUMEAI_BETA_EMAILS`); `Viewer`, `effective_config()`, `is_invited()`. Fails safe to demo. |
 | `cost_estimates.py` | Pre-request cost estimates (`estimate_input_tokens`, `estimate`, `CONFIGS`) shared by the app's spending limit and `evaluations/costs.py`. |
+| `usage_limits.py` | Phase 11 step 2: `pseudonymise` (HMAC-SHA256), `Limits`, `Reservation`, `LimitExceeded`, `StoreUnavailable`, `PostgresLimitStore` (`ensure_schema`, `reserve`, `settle`) on `<schema>.usage_ledger` (psycopg 3). No Streamlit/Anthropic. `scripts/init_usage_db.py` creates the table (`--yes`). |
 | `pdf_worker.py` | `extract_pdf_isolated()`: runs `extract_pdf_text` in a child process (`python -I`), timeout, rlimits, stripped env (no API key). Not a sandbox. |
 | `ui_service.py` | Frontend service layer (no Streamlit import): `run_live_analysis`, `extract_resume_pdf`, `load_demo_run`, `friendly_error`, `fingerprint`, `escape_markdown`, `PDF_LIMITS`. |
 | `document_parser.py` | Local PDF extraction (PyMuPDF), no Streamlit/Anthropic: `validate_pdf_bytes`, `open_pdf`, `extract_page_text`, `normalize_text`, `extract_pdf_text` -> `ExtractionResult(info: DocumentInfo, text)` or `DocumentError(kind, message)`. |
@@ -64,7 +65,7 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 8. PDF export (reportlab) and cover letter generation  <- complete
 9. Testing and evaluation  <- complete (framework; live results pending)
 10. Production readiness, security hardening, GitHub preparation  <- complete (public demo deployed)
-11. Invite-only beta for real users  <- in progress (step 1 of 5: sign-in + invite list)
+11. Invite-only beta for real users  <- in progress (steps 1-2 of 5: sign-in + invite list, persistent limits)
 
 ## Model decision: Claude Sonnet 5.5 only
 
@@ -317,7 +318,7 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
   (design to UK GDPR + India DPDP Act), under $10/month. Steps: 1 sign-in + invite list, 2 server-side
   per-user/global limits (free-tier Postgres, hashed email + date + cost only, never resume text),
   3 privacy notice + consent + data deletion, 4 quality fixes + small paid eval, 5 deploy. Approval
-  between steps; do not deploy beta mode before step 2 exists.
+  between steps; do not deploy beta mode until the owner approves.
 - `RESUMEAI_MODE=beta`: `load_mode_config()` is never live for beta; `effective_config(config, viewer)`
   gives live only to a signed-in viewer whose `email_verified` is True and whose email is in
   `RESUMEAI_BETA_EMAILS` (case-insensitive). Everyone else gets the demo with no problems shown.
@@ -329,6 +330,27 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 - Never render or log the invite list or other users' emails; show only the viewer's own email.
 - `current_viewer()` requires `is_logged_in is True` and `provider == "google"`. Never set
   `server.trustedUserHeaders` (it lets request headers fill `st.user`) in a beta deployment.
+- Persistent limits (step 2, `usage_limits.py`): `RESUMEAI_USER_DAILY_LIMIT_USD` (default 1.00, per
+  user per UTC day) and `RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD` (default 8.00, all users per UTC month),
+  each in (0, 100]; invalid -> beta problem. A beta without `RESUMEAI_DATABASE_URL` or with a
+  `RESUMEAI_USER_HASH_KEY` under 32 chars is a problem (invited users blocked). Never store the URL or key
+  in `ModeConfig`, problems, logs or UI; read them at use time (`app_mode.database_url()`/`user_hash_key()`).
+- Each `run_live_*` in beta (only): after `live_blocker`, `svc.limit_store().reserve()` the worst case
+  ONCE per operation (generation = whole two-request worst case) in one transaction under a fixed
+  `pg_advisory_xact_lock`; unsettled rows count at worst case. `LimitExceeded` -> "Daily limit reached" /
+  "Beta monthly limit reached"; any store error -> "Spending checks unavailable". Both send nothing and
+  record no usage (fail closed). After the request (success or failure) `settle` the tracker's estimated
+  cost in a `finally`; a settle failure logs the exception type only and never loses the result. A failure
+  WITHOUT a response (LLMError with `details.status is None`: timeout/connection) is never settled: the
+  reservation keeps its worst case. Store connections force READ COMMITTED (required for the lock to work;
+  tested under a repeatable-read server default) and `SET LOCAL lock_timeout=5s, statement_timeout=10s`.
+  The monthly-limit message never shows amounts (the pool total is other users' usage).
+  Private live mode and demo never touch the store. The Account popover shows the configured limits
+  from `ModeConfig` (no database query on render).
+- The ledger stores only the HMAC pseudonym, UTC day/month and amounts. Never emails, document text,
+  prompts or model output. Tests use `tests/fake_limit_store.py`; Postgres tests run only with
+  `RESUMEAI_TEST_DATABASE_URL` (throwaway DB, unique schema per test); `conftest.py` removes
+  `RESUMEAI_DATABASE_URL`.
 
 ## Cost control (budget: $5)
 

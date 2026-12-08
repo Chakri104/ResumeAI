@@ -967,6 +967,9 @@ def render_beta_account() -> None:
         st.caption(f"Signed in as {svc.escape_markdown(VIEWER.email or '')}")
         if MODE.invited:
             st.caption("You are on the beta invite list: live AI is on for you.")
+            st.caption(f"Beta spending limits: \\${MODE.user_daily_limit_usd:.2f} per user per day and "
+                       f"\\${MODE.global_monthly_limit_usd:.2f} per month for all beta users together "
+                       "(UTC). Requests that could go over a limit are not sent.")
         elif not VIEWER.email_verified:
             st.caption("Your sign-in provider has not verified this email address, so live AI stays off.")
         else:

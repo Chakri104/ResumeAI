@@ -24,6 +24,7 @@ from streamlit.testing.v1 import AppTest
 import app_mode
 import ui_service as svc
 from schemas import CoverLetterPreferences, GenerationPreferences
+from tests.fake_limit_store import FakeLimitStore
 from tests.pdf_fixtures import make_pdf
 from tests.test_app import (  # noqa: F401 - `offline` is the autouse no-live-client guard
     APP_PATH,
@@ -46,10 +47,24 @@ UNVERIFIED_VIEWER = app_mode.Viewer("invited.user@example.com", email_verified=F
 STRANGER = app_mode.Viewer("someone.else@example.com", email_verified=True)
 
 
+# Placeholders only: the ledger is the in-memory FakeLimitStore, so no database is contacted.
+PLACEHOLDER_DATABASE_URL = "postgresql://placeholder.invalid/not-used"
+PLACEHOLDER_HASH_KEY = "test-only-hash-key-0123456789abcdef"
+
+
 @pytest.fixture
-def beta(monkeypatch: pytest.MonkeyPatch) -> None:
+def limit_store(monkeypatch: pytest.MonkeyPatch) -> FakeLimitStore:
+    store = FakeLimitStore()
+    monkeypatch.setattr(svc, "limit_store", lambda: store)
+    return store
+
+
+@pytest.fixture
+def beta(monkeypatch: pytest.MonkeyPatch, limit_store: FakeLimitStore) -> None:
     monkeypatch.setenv("RESUMEAI_MODE", "beta")
     monkeypatch.setenv("RESUMEAI_BETA_EMAILS", f"{INVITED}, {OTHER_INVITEE}")
+    monkeypatch.setenv("RESUMEAI_DATABASE_URL", PLACEHOLDER_DATABASE_URL)
+    monkeypatch.setenv("RESUMEAI_USER_HASH_KEY", PLACEHOLDER_HASH_KEY)
 
 
 def beta_app(user: dict[str, Any] | None = None, *, auth: bool = True) -> AppTest:

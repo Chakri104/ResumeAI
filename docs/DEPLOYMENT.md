@@ -137,7 +137,7 @@ running code. Private live use stays on your own machine: never add an API key t
 hosted app. Live mode has no authentication, and its session limit resets with each new
 browser session.
 
-## 4b. Invite-only beta (Phase 11, in progress: do not deploy until the phase is complete)
+## 4b. Invite-only beta (Phase 11, in progress: do not deploy until the owner approves)
 
 `RESUMEAI_MODE=beta`: every visitor gets the public demo; a visitor who signs in with Google
 and whose **verified** email is in `RESUMEAI_BETA_EMAILS` gets live mode. Setup:
@@ -152,6 +152,10 @@ and whose **verified** email is in `RESUMEAI_BETA_EMAILS` gets live mode. Setup:
    ```toml
    RESUMEAI_MODE = "beta"
    RESUMEAI_BETA_EMAILS = "friend@example.com, classmate@example.com"
+   RESUMEAI_DATABASE_URL = "postgresql://<user>:<password>@<host>/<db>?sslmode=require"
+   RESUMEAI_USER_HASH_KEY = "<at least 32 random characters>"
+   RESUMEAI_USER_DAILY_LIMIT_USD = "1.00"       # optional, default 1.00, (0, 100]
+   RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD = "8.00"   # optional, default 8.00, (0, 100]
    ANTHROPIC_API_KEY = "..."
    ANTHROPIC_MODEL = "claude-sonnet-5-5"
 
@@ -169,8 +173,25 @@ and whose **verified** email is in `RESUMEAI_BETA_EMAILS` gets live mode. Setup:
 4. Never set `server.trustedUserHeaders` in a beta deployment: it lets request headers fill in
    the signed-in identity.
 
-The per-session spending limit still resets with each browser session; the server-side,
-per-user limit is Phase 11 step 2. Until it exists, do not deploy beta mode.
+5. Persistent spending limits (Phase 11 step 2): create a free Postgres database (e.g. Neon;
+   use its pooled connection string with `sslmode=require`), put it in `RESUMEAI_DATABASE_URL`
+   and generate `RESUMEAI_USER_HASH_KEY` (`python -c "import secrets; print(secrets.token_hex(32))"`).
+   Then create the ledger once from your machine (dry run first; the URL is never printed):
+
+   ```bash
+   python scripts/init_usage_db.py          # shows what would be created
+   python scripts/init_usage_db.py --yes    # creates public.usage_ledger (idempotent)
+   ```
+
+   Before every paid request the app reserves its worst-case cost in the ledger (per user per
+   UTC day, all users per UTC month) and settles the estimated actual cost afterwards. If the
+   database is missing, misconfigured or unreachable, invited users are refused (nothing is
+   sent). The ledger stores only an HMAC pseudonym of the email, the UTC day/month and amounts.
+   Changing the hash key starts everyone's daily usage from zero. Keep the Anthropic Console
+   spend limit as the real backstop: these limits use estimates.
+
+The per-session spending limit also still applies. Do not deploy beta mode until the owner
+approves (privacy notice and consent are Phase 11 step 3).
 
 ## 5. Provider-side spending limit (do this before any live use)
 

@@ -28,6 +28,17 @@ Private live mode also has a per-browser-session spending limit, estimated clien
 That limit is checked before every paid request. It is an estimate, not a billing cap:
 set a spend limit in the Anthropic Console as the real backstop.
 
+Persistent spending limits (beta only, Phase 11 step 2; enforced in Postgres by usage_limits.py):
+
+    RESUMEAI_USER_DAILY_LIMIT_USD       default 1.00, per invited user per UTC day, > 0 and <= 100
+    RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD   default 8.00, all users together per UTC month, > 0 and <= 100
+    RESUMEAI_DATABASE_URL               Postgres connection string (required for beta; a secret)
+    RESUMEAI_USER_HASH_KEY              HMAC key for pseudonymising emails (required for beta, >= 32
+                                        characters; a secret)
+
+The two secrets are only checked for presence here; they are never stored in ModeConfig or
+named with their values in any problem text. usage_limits reads them at use time.
+
 Source-code link (AGPL-3.0 section 13), shown on every page in both modes:
 
     RESUMEAI_SOURCE_URL   an https:// URL of the public repository; overrides DEFAULT_SOURCE_URL
@@ -54,6 +65,14 @@ MAX_SESSION_BUDGET_USD = 5.00
 PDF_ISOLATION_VARIABLE = "RESUMEAI_PDF_ISOLATION"   # "off" disables the worker (not recommended)
 SOURCE_URL_VARIABLE = "RESUMEAI_SOURCE_URL"
 # The public repository (AGPL section 13 "Source code" link). RESUMEAI_SOURCE_URL overrides it.
+USER_DAILY_LIMIT_VARIABLE = "RESUMEAI_USER_DAILY_LIMIT_USD"
+GLOBAL_MONTHLY_LIMIT_VARIABLE = "RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD"
+DEFAULT_USER_DAILY_LIMIT_USD = 1.00
+DEFAULT_GLOBAL_MONTHLY_LIMIT_USD = 8.00
+MAX_PERSISTENT_LIMIT_USD = 100.00
+DATABASE_URL_VARIABLE = "RESUMEAI_DATABASE_URL"     # secret: never stored or shown
+USER_HASH_KEY_VARIABLE = "RESUMEAI_USER_HASH_KEY"   # secret: never stored or shown
+MIN_USER_HASH_KEY_CHARS = 32
 DEFAULT_SOURCE_URL = "https://github.com/Chakri104/ResumeAI"
 LICENCE_NAME = "AGPL-3.0-or-later"
 COPYRIGHT_NOTICE = "Copyright (C) 2026 the ResumeAI author"
@@ -86,6 +105,8 @@ class ModeConfig:
     deployment: Deployment = "demo"            # the server's RESUMEAI_MODE
     beta_emails: frozenset[str] = frozenset()  # invite list (beta only); never shown to visitors
     viewer: Viewer = ANONYMOUS
+    user_daily_limit_usd: float = DEFAULT_USER_DAILY_LIMIT_USD        # beta, persistent (Postgres)
+    global_monthly_limit_usd: float = DEFAULT_GLOBAL_MONTHLY_LIMIT_USD  # beta, persistent (Postgres)
 
     @property
     def is_beta(self) -> bool:
@@ -138,18 +159,14 @@ def load_mode_config() -> ModeConfig:
         mode = "demo"
         problems.append(f"{MODE_VARIABLE} must be 'demo', 'live' or 'beta'; using the public demo.")
 
-    budget = DEFAULT_SESSION_BUDGET_USD
     budget_problems: list[str] = []
-    raw_budget = _setting(BUDGET_VARIABLE, file_values).strip()
-    if raw_budget:
-        try:
-            budget = float(raw_budget)
-        except ValueError:
-            budget = 0.0
-        if not 0 < budget <= MAX_SESSION_BUDGET_USD:
-            budget_problems.append(f"{BUDGET_VARIABLE} must be a number above 0 and at most "
-                            f"{MAX_SESSION_BUDGET_USD:.2f}.")
-            budget = DEFAULT_SESSION_BUDGET_USD
+    budget = _money_setting(BUDGET_VARIABLE, DEFAULT_SESSION_BUDGET_USD, MAX_SESSION_BUDGET_USD,
+                            file_values, budget_problems)
+    limit_problems: list[str] = []
+    daily = _money_setting(USER_DAILY_LIMIT_VARIABLE, DEFAULT_USER_DAILY_LIMIT_USD,
+                           MAX_PERSISTENT_LIMIT_USD, file_values, limit_problems)
+    monthly = _money_setting(GLOBAL_MONTHLY_LIMIT_VARIABLE, DEFAULT_GLOBAL_MONTHLY_LIMIT_USD,
+                             MAX_PERSISTENT_LIMIT_USD, file_values, limit_problems)
     isolation = (_setting(PDF_ISOLATION_VARIABLE, file_values) or "on").strip().casefold() != "off"
     # A bad budget blocks live mode (fail safe); in demo mode it changes nothing.
     if mode in ("live", "beta"):
@@ -158,11 +175,55 @@ def load_mode_config() -> ModeConfig:
     if mode == "beta" and not beta_emails:
         problems.append(f"{BETA_EMAILS_VARIABLE} is empty: nobody is invited, so every visitor "
                         "gets the public demo.")
+    if mode == "beta":
+        # Persistent limits are required for a beta: without them invited users are blocked (fail closed).
+        problems += limit_problems
+        problems += beta_storage_problems(file_values)
     # The base config is never live for a beta deployment: effective_config() decides per viewer.
     return ModeConfig(mode="live" if mode == "live" else "demo", session_budget_usd=budget,
                       problems=tuple(problems), pdf_isolation=isolation,
                       source_url=source_url(file_values), deployment=mode,
-                      beta_emails=beta_emails if mode == "beta" else frozenset())
+                      beta_emails=beta_emails if mode == "beta" else frozenset(),
+                      user_daily_limit_usd=daily, global_monthly_limit_usd=monthly)
+
+
+def _money_setting(name: str, default: float, maximum: float, file_values: dict[str, str | None],
+                   problems: list[str]) -> float:
+    """A USD amount in (0, maximum]; an invalid value adds a problem and keeps the default."""
+    raw = _setting(name, file_values).strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not 0 < value <= maximum:   # also rejects nan and inf
+        problems.append(f"{name} must be a number above 0 and at most {maximum:.2f}.")
+        return default
+    return value
+
+
+def beta_storage_problems(file_values: dict[str, str | None] | None = None) -> list[str]:
+    """Missing/invalid secrets for the persistent limits. Names variables only, never values."""
+    values = _env_file_values() if file_values is None else file_values
+    problems: list[str] = []
+    if not _setting(DATABASE_URL_VARIABLE, values).strip():
+        problems.append(f"{DATABASE_URL_VARIABLE} is not set: the persistent spending limits cannot "
+                        "be checked, so live AI stays off.")
+    if len(_setting(USER_HASH_KEY_VARIABLE, values).strip()) < MIN_USER_HASH_KEY_CHARS:
+        problems.append(f"{USER_HASH_KEY_VARIABLE} must be at least {MIN_USER_HASH_KEY_CHARS} characters: "
+                        "the persistent spending limits cannot be checked, so live AI stays off.")
+    return problems
+
+
+def database_url() -> str:
+    """The Postgres connection string, read at use time. A secret: never store, log or show it."""
+    return _setting(DATABASE_URL_VARIABLE, _env_file_values()).strip()
+
+
+def user_hash_key() -> bytes:
+    """The HMAC key for pseudonymising emails, read at use time. A secret: never store or show it."""
+    return _setting(USER_HASH_KEY_VARIABLE, _env_file_values()).strip().encode("utf-8")
 
 
 def parse_emails(raw: str) -> frozenset[str]:
