@@ -533,3 +533,17 @@ def test_init_script_can_purge_old_rows(store: PostgresLimitStore, monkeypatch: 
     assert init_usage_db.main(["--purge", "--yes"]) == 0
     assert "Purged 1 ledger row(s)" in capsys.readouterr().out
     assert _rows(store) == []
+
+
+@pytest.mark.parametrize("script_name", ["init_usage_db", "delete_user_data"])
+def test_scripts_load_the_project_env_file(script_name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The setup guide puts RESUMEAI_DATABASE_URL in .env; the scripts must read it like the app does."""
+    import importlib
+    import helper
+
+    script = importlib.import_module(f"scripts.{script_name}")
+    loaded: list[object] = []
+    monkeypatch.setattr(helper, "load_dotenv", lambda path, *a, **k: loaded.append(path))
+    argv = [] if script_name == "init_usage_db" else [EMAIL]
+    assert script.main(argv) == 0            # dry run: connects to nothing
+    assert loaded == [script.PROJECT_ROOT / ".env"]

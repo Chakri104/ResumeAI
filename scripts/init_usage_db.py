@@ -22,6 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import app_mode  # noqa: E402
+import helper  # noqa: E402  (load_dotenv; disabled in tests by conftest)
 from usage_limits import CONSENT_TABLE, TABLE, PostgresLimitStore, StoreUnavailable  # noqa: E402
 
 SECRETS_FILE = PROJECT_ROOT / ".streamlit" / "secrets.toml"
@@ -45,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--purge", action="store_true",
                         help="also delete ledger rows older than the retention period (about 3 months)")
     args = parser.parse_args(argv)
+    helper.load_dotenv(PROJECT_ROOT / ".env")   # like the app: .env fills unset variables only
 
     print(f"{'Creating' if args.yes else 'Would create'} (if missing): table public.{TABLE} with columns id, user_hash (HMAC pseudonym), "
           "usage_day, usage_month, reserved_usd, actual_usd, created_at, settled_at, and indexes on "

@@ -27,6 +27,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import app_mode  # noqa: E402
+import helper  # noqa: E402  (load_dotenv; disabled in tests by conftest)
 from usage_limits import PostgresLimitStore, StoreUnavailable, pseudonymise  # noqa: E402
 
 SECRETS_FILE = PROJECT_ROOT / ".streamlit" / "secrets.toml"
@@ -56,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("email", help="the user's email address (never printed)")
     parser.add_argument("--yes", action="store_true", help="really connect and delete")
     args = parser.parse_args(argv)
+    helper.load_dotenv(PROJECT_ROOT / ".env")   # like the app: .env fills unset variables only
 
     email = args.email.strip()
     if not app_mode.is_single_email(email):   # exactly one address: never hash a list or junk
