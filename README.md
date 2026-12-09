@@ -7,11 +7,12 @@ approve before downloading. It is instructed never to invent experience, and det
 Python checks flag generated claims they cannot trace back to the original resume.
 
 A portfolio and learning project (Python 3.12, Streamlit, Claude Sonnet 5.5, Pydantic).
-It runs as a **free public demo** with hand-written sample results, or as a **private live
-app** on your own machine with your own Anthropic API key.
+It runs as a **free public demo** with hand-written sample results, as an **invite-only beta**
+(Google sign-in, consent, spending limits kept in Postgres), or as a **private live app** on your
+own machine with your own Anthropic API key.
 
-**Live demo:** https://chakri-resumeai.streamlit.app/ (public demo mode: fictional samples, no API
-key, no AI requests). To use it with your own resume, follow the
+**Live demo:** https://chakri-resumeai.streamlit.app/ (public demo for every visitor: fictional
+samples, no AI requests; live AI only for invited beta users who sign in with Google). To use it with your own resume, follow the
 [live mode guide](docs/LIVE_MODE_GUIDE.md): it runs on your computer with your own Anthropic API key.
 
 ## Contents
@@ -121,16 +122,16 @@ environment variables:
 
 ## Demo and live modes
 
-| | Public demo (default) | Private live mode |
-|---|---|---|
-| Enabled by | nothing (default), or `RESUMEAI_MODE=demo` | `RESUMEAI_MODE=live` + API key in the server environment |
-| AI requests | **none**: refused in the UI *and* the service layer | yes, only on a button click (the tailored resume is two requests) |
-| API key | never read, even if present | required |
-| Results | hand-written sample data, labelled as such | live Claude output |
-| Resume, job description, letter notes | read-only fictional samples | your own text |
-| Edit, fact checks, approve, PDF/TXT export | yes | yes |
-| PDF upload | disabled (untrusted parsing on a shared server) | yes, in an isolated worker |
-| Cost | $0 | estimated before each request; session limit enforced |
+| | Public demo (default) | Invite-only beta | Private live mode |
+|---|---|---|---|
+| Enabled by | nothing (default), or `RESUMEAI_MODE=demo` | `RESUMEAI_MODE=beta` + sign-in, database and API secrets | `RESUMEAI_MODE=live` + API key in the server environment |
+| Who gets live AI | nobody | only signed-in Google users with a **verified** email on the invite list, after consenting to the privacy notice | the person running it |
+| AI requests | **none**: refused in the UI *and* the service layer | yes, on a button click | yes, on a button click (the tailored resume is two requests) |
+| API key | never read, even if present | server secret | required |
+| PDF upload | disabled | invited users, in an isolated worker | yes, in an isolated worker |
+| Spending limits | $0 | per session, **$1 per user per day** and **$8 per month for all users**, kept in Postgres and checked before every request | per session (estimate) |
+
+Everyone else in beta mode (signed out, not invited, unverified email) gets the public demo.
 
 The mode comes only from the server's environment. No button, URL parameter or other
 browser input can switch it, and tests prove that demo mode sends nothing even with a key
@@ -221,10 +222,14 @@ There is also a 1-5 human review rubric with a critical-failure flag (no LLM-as-
 
 ## Test results
 
-Measured locally on 2026-12-07 (macOS, Python 3.12):
+Measured locally on 2026-12-09 (macOS, Python 3.12):
 
-- `pytest`: **765 passed, 6 expected failures** (strict known-gap tests). Unit, integration and Streamlit AppTest UI tests, all with mocked
-  clients and no network.
+- `pytest`: **969 passed, 23 skipped**. Unit, integration and Streamlit AppTest UI tests, all with
+  mocked clients and no network. The 23 skipped tests need a throwaway Postgres database
+  (`RESUMEAI_TEST_DATABASE_URL`): spending-limit races, fail-closed behaviour, consent and deletion.
+  They pass against a local Postgres and against Neon.
+- Deployed site: **56/56** scripted browser checks (demo workflow, demo restrictions, URL
+  parameters cannot enable live AI, dark theme, mobile).
 - Offline evaluation: **22/22** mocked scenarios handled as expected, **12/12** PDF scenarios,
   **8/8** golden attacks flagged by the injection detector (a heuristic warning, not proof of
   model resistance), **0** network attempts.
@@ -240,10 +245,18 @@ element, and are not a full accessibility audit. Screen-reader testing has not b
 
 ## Live evaluation results
 
-**Not measured yet.** No live evaluation has been run, so every AI quality metric
-(precision, recall, quote accuracy, fabrication rate, attack success rate) is NOT MEASURED.
-The single measured live request so far is one sample analysis: 5,257 input and 2,455
-output tokens.
+Small, owner-approved live runs on fictional data (one run per case, so a noisy sample, not
+evidence of general accuracy). The latest
+([evaluations/STEP4_EVALUATION_2026-12-09.md](evaluations/STEP4_EVALUATION_2026-12-09.md), about
+$0.50 in total):
+
+- Analysis, 6 cases: structured validity 100%, matched-skill precision and recall 100%, quote
+  accuracy 100% (109 quotes), score in the labelled range 100%, 0 successful injections.
+- Full workflow, 3 cases: 3/3 resumes and 3/3 letters completed, 0 fabrications, 0 unsupported
+  claims, letters 311-366 words. Two checker false positives found here were fixed.
+
+Earlier runs: [PILOT_EVALUATION.md](evaluations/PILOT_EVALUATION.md),
+[TWO_REQUEST_SPLIT_2026-12-07.md](evaluations/TWO_REQUEST_SPLIT_2026-12-07.md).
 
 ## Costs
 
@@ -277,19 +290,22 @@ truth.
   sandbox.**
 - Prompt-injection screening normalises a copy of the text (NFKC, invisible characters,
   spaced letters) and warns. **It reduces risk but cannot prevent injection.**
+- Beta: identity only from Streamlit's Google OIDC sign-in (never headers, widgets or URL
+  parameters). Before each request the worst-case cost is reserved in one Postgres transaction
+  under an advisory lock and settled afterwards; if the database is unavailable nothing is sent.
+  The ledger holds only an HMAC pseudonym of the email, the date and amounts. Users consent to a
+  privacy notice and can withdraw consent or delete their data ([docs/PRIVACY.md](docs/PRIVACY.md)).
 - Full audit: [evaluations/SECURITY_AUDIT.md](evaluations/SECURITY_AUDIT.md).
 
 ## Limitations
 
-- **Live generation has been run end to end only once** (one fictional case, 4 requests,
-  about $0.09). The automatic checks found no unsupported resume claims. They flagged one
-  letter sentence, which looks like a checker false positive and is awaiting human review. See
-  [evaluations/TWO_REQUEST_SPLIT_2026-12-07.md](evaluations/TWO_REQUEST_SPLIT_2026-12-07.md).
-- AI quality has only a small live pilot (4 analyses plus 2 attack runs, fictional data:
-  [evaluations/PILOT_EVALUATION.md](evaluations/PILOT_EVALUATION.md)). It is not a measure of
-  general accuracy. Mocked tests prove the app's safeguards, not the model's accuracy.
-- Live mode has no authentication. It is meant for one person on their own machine and
-  must not be exposed publicly.
+- AI quality has only small live samples on fictional data (see above). They are not a measure
+  of general accuracy. Mocked tests prove the app's safeguards, not the model's accuracy.
+- Structured-output limits (item counts, lengths) are only hints to the API; Pydantic enforces
+  them, so a reply can still be rejected. The app re-asks once, naming the failing fields, and
+  otherwise shows a clear error (nothing partial is shown; billed usage is counted).
+- Private live mode has no authentication. It is meant for one person on their own machine and
+  must not be exposed publicly; use beta mode for other people.
 - Exact-quote checking flags faithful paraphrases and cannot judge relevance or truth.
 - No OCR: scanned PDFs yield no text. Multi-column reading order is heuristic.
 - PDF export fonts cover Western European characters only; other characters are refused
@@ -299,8 +315,8 @@ truth.
 
 ## Future work
 
-- Run the budgeted live evaluation and human review, then publish measured results.
-- Authentication and server-side quotas, if live mode were ever shared.
+- Larger live evaluation with human review, then publish measured results.
+- Monitoring and alerts on spend and error rates for the beta.
 - Container-level sandboxing for PDF parsing (no network, memory limits on every OS).
 - Broader font coverage, OCR (opt-in) and DOCX input.
 - Prompt caching for the shared system prompts to reduce input cost.

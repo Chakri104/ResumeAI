@@ -10,6 +10,8 @@
 │ Service        ui_service.py       Mode checks, spending guard, runs one │
 │                app_mode.py         operation, turns every failure into a │
 │                cost_estimates.py   safe UserError. No Streamlit import.  │
+│                usage_limits.py     beta: Postgres spending ledger,       │
+│                privacy_notice.py   consent records, privacy notice text  │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ Pipelines      matcher.py          analysis                              │
 │                resume_generator.py tailored resume                       │
@@ -28,7 +30,7 @@
 │                resume_formatter.py sections, styles, plain text          │
 │                pdf_exporter.py     ReportLab rendering, in memory        │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ Quality        tests/ (765)        mocked; AppTest UI tests              │
+│ Quality        tests/ (969)        mocked; AppTest UI tests              │
 │                evaluations/        golden dataset, metrics, runner       │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
@@ -93,6 +95,8 @@ only in a "Prepare PDF" callback, for approved, non-stale content, with no API c
 | Model to user | Strict schemas, quote and fact checks, escaping before rendering, human approval before export. |
 | Untrusted PDF to app | Disabled in the public demo. In private mode: a separate process with a timeout, CPU, file-write and (Linux) memory limits, and no secrets. It is not a sandbox. |
 | Secrets | `.env` (git-ignored) or the hosting secret store; masked `repr`; metadata-only logs; the worker's environment is stripped. |
+| Beta: visitor to live AI | `RESUMEAI_MODE=beta`: live only for a viewer signed in through Streamlit's Google OIDC whose email is verified and on the invite list, and who has consented to the current privacy notice. Identity comes only from `st.user`, never headers, widgets or URL parameters. Everyone else gets the demo. |
+| Beta: user to spend | Before every request, `usage_limits.PostgresLimitStore.reserve()` reserves the worst case in one transaction under an advisory lock (READ COMMITTED, lock and statement timeouts): $1 per user per UTC day, $8 for all users per UTC month. The actual estimated cost is settled afterwards. Any database error means nothing is sent (fail closed). The ledger stores an HMAC pseudonym, dates and amounts only. |
 
 ## Why generation is separate from validation
 
