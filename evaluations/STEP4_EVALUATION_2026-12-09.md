@@ -28,9 +28,11 @@ Findings:
   trailing bracketed note as the employer, when that form is in the job text. Re-checking the saved
   letter offline gives 0 unsupported; regression test
   `test_employer_name_without_its_bracketed_note_is_still_the_employer`.
-- R2 (open): two of three letters include a warning that the letter is "shorter than 250 words" (or
-  "may be under") although they are 311-366 words. The Q3 prompt wording appears to prompt this
-  warning regardless of length. Misleading but harmless; fixing it needs a prompt change and a small
-  live check (owner approval).
+- R2 (fixed offline): two of three letters included a warning that the letter is "shorter than 250
+  words" (or "may be under") although they are 311-366 words. Fix: the prompt now says to add that
+  warning only to a letter that really is short, and `cover_letter_generator.drop_wrong_length_warnings`
+  removes a length warning from a letter that meets the 250-word minimum (letter text and other warnings
+  unchanged; a really short letter keeps it). Verified with offline regression tests using the live
+  wording; per the owner, no further paid run.
 
 Total spend for both runs (estimated): $0.5021.

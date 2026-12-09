@@ -66,7 +66,7 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 8. PDF export (reportlab) and cover letter generation  <- complete
 9. Testing and evaluation  <- complete (framework; live results pending)
 10. Production readiness, security hardening, GitHub preparation  <- complete (public demo deployed)
-11. Invite-only beta for real users  <- in progress (steps 1-3 of 5 done; step 4 part A offline quality fixes done)
+11. Invite-only beta for real users  <- in progress (steps 1-4 of 5 done; step 5 deploy next)
 
 ## Model decision: Claude Sonnet 5.5 only
 
@@ -242,6 +242,8 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
   list; reset clears `letter_*` content, notes and exports, never usage.
 - Letter checks never mark a letter "verified". The prompt states the 250-400 word target and that
   extra length may come only from the sources; a shorter letter plus a warning is correct otherwise.
+  `drop_wrong_length_warnings` removes a "too short" warning from a letter that meets the 250-word minimum
+  (the only model output the generator changes; text and other warnings are never touched).
   Demo `examples/sample_cover_letter.json`
   (`{"_note", "preferences", "letter"}`) must stay at 0 unsupported / needs_review - tested.
 
