@@ -273,9 +273,22 @@ def test_init_script_failures_never_print_the_url(monkeypatch: pytest.MonkeyPatc
 @needs_postgres
 def test_race_is_safe_even_if_the_server_defaults_to_repeatable_read(store: PostgresLimitStore,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    """The store forces READ COMMITTED itself; a server/role default must not make it fail open."""
-    monkeypatch.setenv("PGOPTIONS", "-c default_transaction_isolation=repeatable\\ read")
-    ok, refused = _race(store, [_user()] * 20, LIMITS)
+    """The store forces READ COMMITTED itself; a server/role default must not make it fail open.
+
+    The default is simulated with a startup option, which transaction poolers (e.g. Neon's) refuse.
+    The option is removed again before the fixture drops the test schema.
+    """
+    import psycopg
+
+    with monkeypatch.context() as patched:
+        patched.setenv("PGOPTIONS", "-c default_transaction_isolation=repeatable\\ read")
+        try:
+            psycopg.connect(TEST_DSN, connect_timeout=5).close()
+        except psycopg.OperationalError as exc:
+            if "unsupported startup parameter" in str(exc):
+                pytest.skip("this server (a pooler) refuses startup options; run against plain Postgres")
+            raise
+        ok, refused = _race(store, [_user()] * 20, LIMITS)
     assert (ok, refused) == (10, 10)
     assert _total(store) == Decimal("1.000000")
 
