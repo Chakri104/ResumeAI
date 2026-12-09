@@ -27,6 +27,7 @@ validated and the tailored resume has been APPROVED by the user. This step sends
 from __future__ import annotations
 
 import logging
+import re
 import unicodedata
 
 import anthropic
@@ -34,7 +35,7 @@ import anthropic
 from evidence import detect_prompt_injection
 from helper import Effort, Settings, UsageTracker, llm_json
 from matcher import InputValidationError
-from prompts import COVER_LETTER_SYSTEM_PROMPT, build_cover_letter_prompt
+from prompts import COVER_LETTER_SYSTEM_PROMPT, COVER_LETTER_WORDS, build_cover_letter_prompt
 from resume_generator import analysis_context, validate_generation_inputs
 from resume_validator import check_cover_letter
 from schemas import (
@@ -113,6 +114,30 @@ def _injection_checks(
     ]
 
 
+# A warning about the letter being short: "shorter than 250 words", "under the 250-word target", ...
+_LENGTH_WARNING = re.compile(
+    r"\b(?:short(?:er)?|under|below|fewer|less|near)\b[^.]*?\b\d{3}\b[\s-]*words?\b", re.IGNORECASE)
+
+
+def letter_word_count(letter: GeneratedCoverLetter) -> int:
+    """Words in the paragraphs the length target covers: opening, body, motivation and closing."""
+    paragraphs = [letter.opening, *letter.body, letter.motivation, letter.closing]
+    return sum(len(p.text.split()) for p in paragraphs if p is not None)
+
+
+def drop_wrong_length_warnings(letter: GeneratedCoverLetter) -> GeneratedCoverLetter:
+    """Remove a "the letter is too short" warning when the letter actually meets the minimum length.
+
+    The model cannot count reliably and sometimes adds that warning to a 300-word letter (live
+    evaluation 2026-12-09). Only that verifiably false warning is removed; the letter text and every
+    other warning are kept unchanged. A letter that really is short keeps its warning.
+    """
+    if letter_word_count(letter) < COVER_LETTER_WORDS[0]:
+        return letter
+    kept = [w for w in letter.warnings if not _LENGTH_WARNING.search(w)]
+    return letter if len(kept) == len(letter.warnings) else letter.model_copy(update={"warnings": kept})
+
+
 def generate_cover_letter(
     resume_text: str,
     job_text: str,
@@ -148,6 +173,7 @@ def generate_cover_letter(
         client=client,
         tracker=tracker,
     )
+    letter = drop_wrong_length_warnings(letter)
     checks = check_cover_letter(letter, resume, job, prefs.user_context, prefs.hiring_manager)
     result = CoverLetterResult(letter=letter, fact_checks=injection + checks)
     # Metadata only - never letter content.

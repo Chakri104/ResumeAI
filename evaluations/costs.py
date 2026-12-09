@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from statistics import mean, median
 from typing import Any
 
@@ -107,6 +107,8 @@ class OperationRecord:
     # Multi-request operations (resume = 2 requests): where a failure happened
     failed_part: str | None = None          # e.g. "profile", "history", "merge"
     parts_completed: int | None = None      # requests that returned valid output before the failure
+    # One entry per billed request, successes included (Q5): metadata only, see request_records()
+    request_records: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def rejected(self) -> bool:
@@ -115,6 +117,34 @@ class OperationRecord:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def request_records(usage: Iterable[Any], operation: str, part_starts: Iterable[tuple[str, int]] = (),
+                    latency_s: float | None = None) -> list[dict[str, Any]]:
+    """Per-request metadata from a UsageTracker's records: part, attempt, tokens, estimated
+    cost, stop reason and request ID. Never prompts, documents or model output.
+
+    `part_starts` lists (part name, index of its first request) for multi-request operations
+    (the resume's two parts); any further request of a part is its validation retry
+    (attempt 2). Latency is only measured per operation, so it is filled in only when the
+    operation sent exactly one request; otherwise it is None (not measured).
+    """
+    usage = list(usage)
+    starts = sorted(part_starts, key=lambda pair: pair[1])
+    rows: list[dict[str, Any]] = []
+    for index, record in enumerate(usage):
+        part, first = operation, 0
+        for name, start in starts:
+            if start <= index:
+                part, first = name, start
+        rows.append({
+            "part": part, "attempt": index - first + 1,
+            "input_tokens": record.input_tokens, "output_tokens": record.output_tokens,
+            "estimated_cost_usd": round(record.estimated_cost_usd, 6),
+            "latency_s": latency_s if len(usage) == 1 else None,
+            "stop_reason": record.stop_reason, "request_id": record.request_id,
+        })
+    return rows
 
 
 def percentile(values: list[float], pct: float) -> float | None:

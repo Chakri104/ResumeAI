@@ -22,8 +22,10 @@ and work one phase at a time. Stop for approval between phases.
 | `app.py` | Streamlit UI only: layout, session state, callbacks. No business logic; calls `ui_service`. |
 | `ui_assistant.py` | Premium UI: workspace `VIEWS`, assistant `ACTIONS`, `AssistantContext`, `reply()`, `welcome()`, `workflow_steps()`. Deterministic text from session data only (no AI request, no invented numbers), untrusted text escaped. No Streamlit. |
 | `ui_style.py` | `inject_styles(active_view)`: static CSS scoped to `.st-key-rai-*` / `.st-key-view-*` containers (header bar, white workspace, pastel cards, paper previews), `light-dark()` colours, reduced motion. Inactive views are hidden with CSS, never skipped, so widgets keep their state. Never contains user text. |
-| `app_mode.py` | Phase 10: `load_mode_config()` -> `ModeConfig` from env only (`RESUMEAI_MODE` demo/live, `RESUMEAI_SESSION_BUDGET_USD`, `RESUMEAI_PDF_ISOLATION`). Fails safe to demo. |
+| `app_mode.py` | Phase 10/11: `load_mode_config()` -> `ModeConfig` from env only (`RESUMEAI_MODE` demo/live/beta, `RESUMEAI_SESSION_BUDGET_USD`, `RESUMEAI_PDF_ISOLATION`, `RESUMEAI_BETA_EMAILS`); `Viewer`, `effective_config()`, `is_invited()`. Fails safe to demo. |
 | `cost_estimates.py` | Pre-request cost estimates (`estimate_input_tokens`, `estimate`, `CONFIGS`) shared by the app's spending limit and `evaluations/costs.py`. |
+| `usage_limits.py` | Phase 11 step 2: `pseudonymise` (HMAC-SHA256), `Limits`, `Reservation`, `LimitExceeded`, `StoreUnavailable`, `PostgresLimitStore` (`ensure_schema`, `reserve`, `settle`, `purge`, `has_consent`, `record_consent`, `withdraw_consent`, `delete_user_data`) on `<schema>.usage_ledger` and `<schema>.consent_log` (psycopg 3). No Streamlit/Anthropic. `scripts/init_usage_db.py` creates the tables (`--yes`); `scripts/delete_user_data.py EMAIL --yes` handles emailed deletion requests. |
+| `privacy_notice.py` | Phase 11 step 3: `NOTICE_VERSION`, `notice_markdown(contact, data_region, *, daily_limit_usd, monthly_limit_usd)`, `summary_sentence()`. Pure Python; local Markdown escape (no `ui_service` import). The single source of the beta notice text. |
 | `pdf_worker.py` | `extract_pdf_isolated()`: runs `extract_pdf_text` in a child process (`python -I`), timeout, rlimits, stripped env (no API key). Not a sandbox. |
 | `ui_service.py` | Frontend service layer (no Streamlit import): `run_live_analysis`, `extract_resume_pdf`, `load_demo_run`, `friendly_error`, `fingerprint`, `escape_markdown`, `PDF_LIMITS`. |
 | `document_parser.py` | Local PDF extraction (PyMuPDF), no Streamlit/Anthropic: `validate_pdf_bytes`, `open_pdf`, `extract_page_text`, `normalize_text`, `extract_pdf_text` -> `ExtractionResult(info: DocumentInfo, text)` or `DocumentError(kind, message)`. |
@@ -63,7 +65,8 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 7. AI resume generation  <- complete
 8. PDF export (reportlab) and cover letter generation  <- complete
 9. Testing and evaluation  <- complete (framework; live results pending)
-10. Production readiness, security hardening, GitHub preparation  <- complete locally (publishing/deploy pending approval)
+10. Production readiness, security hardening, GitHub preparation  <- complete (public demo deployed)
+11. Invite-only beta for real users  <- in progress (steps 1-4 of 5 done; step 5 deploy next)
 
 ## Model decision: Claude Sonnet 5.5 only
 
@@ -237,7 +240,11 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 - One request (`COVER_LETTER_MAX_TOKENS=4_000`, effort low, thinking off). `letter_pending`
   pattern; regeneration requires `letter_confirm_regenerate`. `letter_usage` is the third usage
   list; reset clears `letter_*` content, notes and exports, never usage.
-- Letter checks never mark a letter "verified". Demo `examples/sample_cover_letter.json`
+- Letter checks never mark a letter "verified". The prompt states the 250-400 word target and that
+  extra length may come only from the sources; a shorter letter plus a warning is correct otherwise.
+  `drop_wrong_length_warnings` removes a "too short" warning from a letter that meets the 250-word minimum
+  (the only model output the generator changes; text and other warnings are never touched).
+  Demo `examples/sample_cover_letter.json`
   (`{"_note", "preferences", "letter"}`) must stay at 0 unsupported / needs_review - tested.
 
 ## Evaluation rules (Phase 9)
@@ -273,7 +280,25 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 - Generation metrics (fabrications, fact preservation, unsupported claims) are NOT MEASURED unless a
   valid document was evaluated; failed/rejected attempts never count (`report.generation_summary`).
 - Known quality gaps are pinned as `xfail(strict=True, raises=AssertionError)` in
-  `tests/test_quality_findings.py`; when a gap is fixed, remove its marker.
+  `tests/test_quality_findings.py`; when a gap is fixed, remove its marker. P1-P3 were fixed
+  2026-12-09 (no pinned gaps remain).
+- Stronger wording (Phase 11 step 4): an ownership/seniority verb (`evidence.added_ownership_verbs`:
+  designed, led, architected, owned, managed, ...) absent from the cited quotes adds a separate
+  needs_review check AFTER the paraphrase check (whose message also names it); edited text compares
+  with the closest resume line. Names/tools/numbers taken from other resume lines are named in the
+  paraphrase message only (P3, no level change). Name/term lookups accept simple singular/plural
+  forms (`resume_validator.term_forms` / `contains_term`, never for exact quotes) ONLY for acronyms
+  (API/APIs) and lower-case words (schema/schemas). Capitalised names ("Windows", "Teams") keep their exact
+  form: lookups are case-folded, so an ordinary word must never vouch for a product name. Acronym variants
+  match CASE-SENSITIVELY in the original text (`contains_term(term, norm, raw)`; "IT" is never vouched for by
+  "its", "HA" by "has"); without the raw text they are not used.
+- `merge_resume_parts` drops exact/near-duplicate `warnings` (case/whitespace/punctuation folded,
+  first kept). Nothing else is ever dropped; `changes` are never filtered.
+- Analysis rewrites: `check_evidence` warns (`added_claim_in_rewrite`, warning only, never changes the
+  score) when `improved` adds an ownership verb or a resume number not in `original`.
+- Runner records carry `request_records` per billed request (part, attempt, tokens, cost, stop reason,
+  request ID; latency only for single-request operations). Metadata only.
+- `employer_ok` ignores the dataset's "(fictional ...)" marker (evaluator only).
 - Pilot results: `evaluations/PILOT_EVALUATION.md` (baseline, unchanged), `REMEDIATION_2026-12-07.md` and
   `TWO_REQUEST_SPLIT_2026-12-07.md` (probes, split, first complete live workflow, findings Q1-Q5).
 - **Known findings** (`evaluations/SECURITY_AUDIT.md`):
@@ -309,6 +334,69 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
   sample tailored resume/letter stay editable for the approval demo.
 - Docs: `README.md` (portfolio), `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md` (commands + checklist),
   `docs/DEVELOPMENT_GUIDE.md` (detailed phase notes), `docs/INTERVIEW_PREP.md`.
+
+## Invite-only beta rules (Phase 11)
+
+- Decided 2026-12-08: free invite-only beta, owner pays the API, ~20-50 invited users in India/US/UK
+  (design to UK GDPR + India DPDP Act), under $10/month. Steps: 1 sign-in + invite list, 2 server-side
+  per-user/global limits (free-tier Postgres, hashed email + date + cost only, never resume text),
+  3 privacy notice + consent + data deletion, 4 quality fixes + small paid eval, 5 deploy. Approval
+  between steps; do not deploy beta mode until the owner approves.
+- `RESUMEAI_MODE=beta`: `load_mode_config()` is never live for beta; `effective_config(config, viewer)`
+  gives live only to a signed-in viewer whose `email_verified` is True and whose email is in
+  `RESUMEAI_BETA_EMAILS` (case-insensitive). Everyone else gets the demo with no problems shown.
+- The viewer comes only from `st.user` (Streamlit OIDC, provider `google`, `[auth.google]` in
+  `.streamlit/secrets.toml`). Never accept identity from widgets, query parameters or headers.
+- Every gated service function (`config_status`, `live_blocker`, `run_live_*`, `extract_resume_pdf`)
+  takes `viewer=` and defaults to anonymous (fail safe). The app passes `current_viewer()` at the call
+  site. Keep the UI and service checks both.
+- Never render or log the invite list or other users' emails; show only the viewer's own email.
+- `current_viewer()` requires `is_logged_in is True` and `provider == "google"`. Never set
+  `server.trustedUserHeaders` (it lets request headers fill `st.user`) in a beta deployment.
+- Persistent limits (step 2, `usage_limits.py`): `RESUMEAI_USER_DAILY_LIMIT_USD` (default 1.00, per
+  user per UTC day) and `RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD` (default 8.00, all users per UTC month),
+  each in (0, 100]; invalid -> beta problem. A beta without `RESUMEAI_DATABASE_URL` or with a
+  `RESUMEAI_USER_HASH_KEY` under 32 chars is a problem (invited users blocked). Never store the URL or key
+  in `ModeConfig`, problems, logs or UI; read them at use time (`app_mode.database_url()`/`user_hash_key()`).
+- Each `run_live_*` in beta (only): after `live_blocker`, `svc.limit_store().reserve()` the worst case
+  ONCE per operation (generation = whole two-request worst case) in one transaction under a fixed
+  `pg_advisory_xact_lock`; unsettled rows count at worst case. `LimitExceeded` -> "Daily limit reached" /
+  "Beta monthly limit reached"; any store error -> "Spending checks unavailable". Both send nothing and
+  record no usage (fail closed). After the request (success or failure) `settle` the tracker's estimated
+  cost in a `finally`; a settle failure logs the exception type only and never loses the result. A failure
+  WITHOUT a response (LLMError with `details.status is None`: timeout/connection) is never settled: the
+  reservation keeps its worst case. Store connections force READ COMMITTED (required for the lock to work;
+  tested under a repeatable-read server default) and `SET LOCAL lock_timeout=5s, statement_timeout=10s`.
+  The monthly-limit message never shows amounts (the pool total is other users' usage).
+  Private live mode and demo never touch the store. The Account popover shows the configured limits
+  from `ModeConfig` (no database query on render).
+- Privacy (step 3, `privacy_notice.py`, `docs/PRIVACY.md`): `RESUMEAI_PRIVACY_CONTACT` is required in beta
+  (missing/invalid -> problem; it is published, so it lives in `ModeConfig.privacy_contact`);
+  `RESUMEAI_DATA_REGION` optional (`^[A-Za-z0-9 ().,-]{1,60}$`). Notice facts must stay accurate to the code;
+  any material change bumps `NOTICE_VERSION` (everyone re-consents). Never add claims the code does not back.
+- Consent: `svc.consent_blocker(viewer)` (invited beta only) runs in every `run_live_*` AFTER `live_blocker`
+  and BEFORE `_reserve_beta_spend`, and in `extract_resume_pdf` before parsing. No consent -> "Consent needed";
+  any store error -> "Privacy checks unavailable" (fail closed: nothing sent, reserved or recorded).
+  `svc.consent_store()` (same DB as `limit_store()`, separate factory). The UI checks `has_consent` once per
+  session (cached in `st.session_state.beta_consent`, keyed by viewer + version), shows the `rai-consent`
+  panel and disables paid controls and PDF upload until consent. Keep UI and service checks both.
+- `record_consent` / `withdraw_consent` / `delete_my_data` (invited only, log exception type only).
+  `delete_user_data` = ONE transaction under the advisory lock: delete consent rows, set ledger `user_hash`
+  to `ANONYMISED_HASH` ("0"*64; never a valid user) so the global monthly total is unchanged. The app then
+  clears session content (`_clear_session_content`, same as New session; usage kept) and `st.logout()`.
+  Sign out also clears session content first.
+- Retention: `reserve` purges ledger rows with `usage_month < retention_cutoff(now)` (current month + 2
+  before it) in its own transaction; `purge()` is public and `scripts/init_usage_db.py --purge --yes` runs it
+  (monthly, since an idle beta never reserves). Consent rows are kept until deletion or the end of the beta.
+  `delete_user_data` returns (consent rows, ledger rows); the script exits 3 on (0, 0) and never claims
+  success then. A paid run refused with "Consent needed" drops the cached `beta_consent` status.
+- Footer `beta_privacy` expander (beta only, everyone). Demo and private live show no beta privacy UI and
+  never call the consent store.
+- The ledger stores only the HMAC pseudonym, UTC day/month and amounts. Never emails, document text,
+  prompts or model output. Tests use `tests/fake_limit_store.py`; Postgres tests run only with
+  `RESUMEAI_TEST_DATABASE_URL` (throwaway DB, unique schema per test); `conftest.py` removes
+  `RESUMEAI_DATABASE_URL`, `RESUMEAI_PRIVACY_CONTACT` and `RESUMEAI_DATA_REGION`. The `beta` fixture
+  (tests/test_beta.py) is a CONSENTED beta; `beta_no_consent` has no consent rows.
 
 ## Cost control (budget: $5)
 

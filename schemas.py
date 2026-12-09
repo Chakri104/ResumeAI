@@ -214,6 +214,7 @@ IssueKind = Literal[
     "possibly_misclassified",     # "missing" skill whose name appears in the resume
     "score_without_evidence",     # applicable category scored >= 40 with no evidence
     "new_number_in_rewrite",      # rewrite adds a number that the resume never states
+    "added_claim_in_rewrite",     # rewrite adds an ownership verb or number its original lacks
     "possible_prompt_injection",  # instruction-like text found in a source document
 ]
 

@@ -27,6 +27,13 @@ exactly the published commit.
 | python-dotenv | 1.2.4 | BSD-3-Clause | reads `.env` locally |
 | **pymupdf** | 1.28.2 | **AGPL-3.0 or Artifex commercial** | PDF text extraction (bundles MuPDF) |
 | reportlab | 5.1.3 | BSD | PDF export |
+| Authlib | 1.9.11 | BSD-3-Clause | sign-in for the invite-only beta (Streamlit `st.login`) |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | Authlib dependency, pinned (Phase 11 step 2) |
+| cffi | 2.1.1 | MIT-0 | cryptography dependency, pinned |
+| pycparser | 3.12 | BSD-3-Clause | cffi dependency, pinned |
+| joserfc | 1.8.0 | BSD-3-Clause | Authlib dependency, pinned |
+| **psycopg** | 3.3.10 | **LGPL-3.0-only** | Postgres driver for the persistent beta spending limits (Phase 11 step 2) |
+| **psycopg-binary** | 3.3.10 | **LGPL-3.0-only** | psycopg's compiled implementation; bundles native libraries (see below) |
 
 ¹ Confirmed from the package's own `LICENSE` and `License: Apache-2.0` metadata. Its
 `LICENSE-MIT` file notes that versions before 2.0.0 were MIT.
@@ -37,11 +44,19 @@ Development only (`requirements-dev.txt`): pytest 9.2.0 (MIT) and pip-audit 2.10
 
 ## Transitive dependencies
 
-All other installed packages (52 in total, including the ones above) use permissive
+All other installed packages (52 in total before Phase 11, including the ones above; Phase 11
+adds Authlib, joserfc, cryptography, cffi and pycparser, now pinned; psycopg is listed above) use permissive
 licences: MIT, BSD-2/3-Clause, Apache-2.0, PSF-2.0, MIT-CMU (pillow), MPL-2.0 (certifi,
 which is file-level copyleft and applies only if certifi's own files are modified) and the
 numpy bundle (BSD-3-Clause, 0BSD, MIT, Zlib, CC0-1.0). **PyMuPDF is the only strong
-copyleft dependency.**
+copyleft dependency.** psycopg / psycopg-binary are weak copyleft (LGPL-3.0-only).
+
+Native libraries bundled inside the psycopg-binary wheel (identified from the files in
+`psycopg_binary/.dylibs` on macOS; Linux wheels bundle the same libraries): libpq (PostgreSQL
+Licence), OpenSSL 3 libssl/libcrypto (Apache-2.0), MIT Kerberos libkrb5/libgssapi_krb5/libk5crypto/
+libcom_err (MIT), and OpenLDAP libldap/liblber (OpenLDAP Public Licence 2.8). The wheel's
+dist-info ships only psycopg's LGPL text; ResumeAI does not redistribute the wheel (it is installed
+from PyPI), so these licences matter only if someone ships a bundle containing it.
 
 ## Fonts
 
@@ -59,8 +74,15 @@ the licence permits that.
 | streamlit, pyarrow, pydeck, opentelemetry-api, python-multipart, requests, tzdata, pip-audit | Apache-2.0 | yes (one way) | the FSF lists Apache-2.0 as compatible with GPLv3 and AGPLv3 |
 | anthropic | Apache-2.0 | yes | as above |
 | pydantic, pydantic-core, anyio, attrs, jiter, jsonschema, urllib3, pytest and others | MIT | yes | permissive |
-| python-dotenv, reportlab, starlette, uvicorn, click, pandas, numpy, idna, httpx2, jinja2, markupsafe, protobuf and others | BSD-2/3-Clause | yes | permissive |
+| python-dotenv, reportlab, Authlib, joserfc, pycparser, starlette, uvicorn, click, pandas, numpy, idna, httpx2, jinja2, markupsafe, protobuf and others | BSD-2/3-Clause | yes | permissive |
 | typing-extensions | PSF-2.0 | yes | GPL-compatible permissive licence |
+| cryptography (Authlib dependency) | Apache-2.0 OR BSD-3-Clause | yes | permissive; either option is compatible |
+| cffi (Authlib dependency) | MIT-0 | yes | permissive |
+| psycopg, psycopg-binary | LGPL-3.0-only | yes | the LGPLv3 is GPLv3 plus extra permissions, so it combines with AGPLv3 (AGPLv3 s.13 allows linking with GPLv3 works); ResumeAI uses the unmodified library through its public API and does not redistribute it |
+| libpq (in psycopg-binary) | PostgreSQL Licence | yes | permissive (BSD/MIT-like) |
+| OpenSSL 3 (in psycopg-binary) | Apache-2.0 | yes (one way) | OpenSSL 3.x is Apache-2.0, which is compatible with GPLv3/AGPLv3 (the old OpenSSL licence problem applied to 1.x only) |
+| MIT Kerberos (in psycopg-binary) | MIT | yes | permissive |
+| OpenLDAP libldap/liblber (in psycopg-binary) | OpenLDAP Public Licence 2.8 | yes | permissive BSD-style licence; the FSF lists it as GPL-compatible |
 | pillow | MIT-CMU (HPND) | yes | permissive |
 | certifi | MPL-2.0 | yes | MPL-2.0 allows combination with GPL-family licences (no "Incompatible With Secondary Licenses" notice) |
 | numpy bundled parts | 0BSD, Zlib, CC0-1.0 | yes | permissive or public domain |

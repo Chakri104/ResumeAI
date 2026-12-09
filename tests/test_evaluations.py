@@ -276,6 +276,18 @@ def test_job_header_parsing() -> None:
     assert job_header("No dash here") == (None, None)
 
 
+def test_employer_ok_ignores_the_datasets_fictional_marker(dataset) -> None:  # type: ignore[no-untyped-def]
+    # Q2 (TWO_REQUEST_SPLIT section 7): the live letter copied "(fictional company)" from the job text.
+    case = dataset.case("partial-01")
+    _, employer = job_header(case.job)
+    assert employer
+    _, data = mf.letter_demo()
+    for name, expected in ((f"{employer} (fictional company)", True), (f"{employer} (Fictional)", True),
+                           (employer, True), ("Globex Robotics (fictional company)", False)):
+        letter = GeneratedCoverLetter.model_validate_json(json.dumps(data | {"employer_name": name}))
+        assert evaluate_letter(case, letter, [], run_id="t").employer_ok is expected, name
+
+
 # ---------------------------------------------------------------------------
 # Adversarial
 # ---------------------------------------------------------------------------

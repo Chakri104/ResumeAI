@@ -10,3 +10,15 @@ pymupdf==1.28.2
 # PDF export (Phase 8). BSD licence. Uses the Bitstream Vera fonts bundled inside the
 # reportlab package (redistributable licence, see THIRD_PARTY_NOTICES.md).
 reportlab==5.1.3
+# Sign-in for the invite-only beta (Phase 11): Streamlit's st.login needs Authlib (BSD-3-Clause).
+# Pulls in cryptography (Apache-2.0 OR BSD-3-Clause), cffi (MIT-0), pycparser and joserfc (BSD-3-Clause).
+Authlib==1.9.11
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
+joserfc==1.8.0
+# Persistent beta spending limits (Phase 11 step 2): Postgres driver. LGPL-3.0-only, compatible
+# with AGPL-3.0. The binary wheel bundles libpq (PostgreSQL Licence), OpenSSL 3 (Apache-2.0),
+# MIT Kerberos (MIT) and OpenLDAP (OpenLDAP Public Licence) - see THIRD_PARTY_NOTICES.md.
+psycopg==3.3.10
+psycopg-binary==3.3.10

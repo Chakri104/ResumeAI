@@ -137,6 +137,77 @@ running code. Private live use stays on your own machine: never add an API key t
 hosted app. Live mode has no authentication, and its session limit resets with each new
 browser session.
 
+## 4b. Invite-only beta (Phase 11, in progress: do not deploy until the owner approves)
+
+`RESUMEAI_MODE=beta`: every visitor gets the public demo; a visitor who signs in with Google
+and whose **verified** email is in `RESUMEAI_BETA_EMAILS` gets live mode. Setup:
+
+1. Google Cloud Console → APIs & Services → create an **OAuth client ID** (type "Web
+   application"). Authorised redirect URI: `https://<your-app>.streamlit.app/oauth2callback`
+   (locally `http://localhost:8501/oauth2callback`). Keep the consent screen in **Testing** and
+   add each invitee as a test user (up to 100): Google then refuses everyone else as well.
+2. Secrets (Streamlit Cloud → app → Settings → Secrets; locally `.streamlit/secrets.toml`,
+   git-ignored). Root-level keys become environment variables:
+
+   ```toml
+   RESUMEAI_MODE = "beta"
+   RESUMEAI_BETA_EMAILS = "friend@example.com, classmate@example.com"
+   RESUMEAI_DATABASE_URL = "postgresql://<user>:<password>@<host>/<db>?sslmode=require"
+   RESUMEAI_USER_HASH_KEY = "<at least 32 random characters>"
+   RESUMEAI_USER_DAILY_LIMIT_USD = "1.00"       # optional, default 1.00, (0, 100]
+   RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD = "8.00"   # optional, default 8.00, (0, 100]
+   RESUMEAI_PRIVACY_CONTACT = "privacy@example.com"   # required: published in the privacy notice
+   RESUMEAI_DATA_REGION = "AWS US East (Ohio)"        # optional: your Neon region, shown in the notice
+   ANTHROPIC_API_KEY = "..."
+   ANTHROPIC_MODEL = "claude-sonnet-5-5"
+
+   [auth]
+   redirect_uri = "https://<your-app>.streamlit.app/oauth2callback"
+   cookie_secret = "<long random string>"
+
+   [auth.google]
+   client_id = "..."
+   client_secret = "..."
+   server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+   ```
+
+3. Set the Anthropic Console spend limit (section 5) **before** adding the API key.
+4. Never set `server.trustedUserHeaders` in a beta deployment: it lets request headers fill in
+   the signed-in identity.
+
+5. Persistent spending limits (Phase 11 step 2): create a free Postgres database (e.g. Neon;
+   use its pooled connection string with `sslmode=require`), put it in `RESUMEAI_DATABASE_URL`
+   and generate `RESUMEAI_USER_HASH_KEY` (`python -c "import secrets; print(secrets.token_hex(32))"`).
+   Then create the ledger once from your machine (dry run first; the URL is never printed):
+
+   ```bash
+   python scripts/init_usage_db.py          # shows what would be created
+   python scripts/init_usage_db.py --yes    # creates public.usage_ledger (idempotent)
+   ```
+
+   Before every paid request the app reserves its worst-case cost in the ledger (per user per
+   UTC day, all users per UTC month) and settles the estimated actual cost afterwards. If the
+   database is missing, misconfigured or unreachable, invited users are refused (nothing is
+   sent). The ledger stores only an HMAC pseudonym of the email, the UTC day/month and amounts.
+   Changing the hash key starts everyone's daily usage from zero. Keep the Anthropic Console
+   spend limit as the real backstop: these limits use estimates.
+
+6. Privacy notice, consent and deletion (Phase 11 step 3; see `docs/PRIVACY.md`): set
+   `RESUMEAI_PRIVACY_CONTACT` (without it invited users are blocked) and, optionally,
+   `RESUMEAI_DATA_REGION`. Re-run `python scripts/init_usage_db.py --yes` once to add the
+   `consent_log` table (existing tables are untouched). Invited users must agree to the notice
+   before live AI or PDF upload; the Account menu offers "Withdraw consent" and "Delete my data".
+   Deleting data removes the consent rows and unlinks the user's ledger rows (amounts still count
+   toward the global monthly limit). This also frees that user's remaining daily allowance for the
+   day; acceptable because the global monthly cap still applies. Ledger rows older than about
+   3 months (the current UTC month plus the two before it) are deleted automatically on every
+   reservation; run `python scripts/init_usage_db.py --purge --yes` at least monthly as well, because
+   an idle beta makes no reservations. Emailed deletion requests: `python scripts/delete_user_data.py EMAIL` (dry run),
+   then `--yes`.
+
+The per-session spending limit also still applies. Do not deploy beta mode until the owner
+approves.
+
 ## 5. Provider-side spending limit (do this before any live use)
 
 Steps from Anthropic's documentation (`/docs/en/api/rate-limits` and

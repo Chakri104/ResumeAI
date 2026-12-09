@@ -219,6 +219,33 @@ def test_merge_validation_failure_is_reported_without_content() -> None:
     assert "could not be combined" in str(info.value) and "Python" not in str(info.value)
 
 
+def test_repeated_warnings_from_both_parts_are_shown_once_and_changes_are_kept() -> None:
+    # Q4 (TWO_REQUEST_SPLIT section 7): each request added the same healthcare caution.
+    profile, history = halves()
+    profile["warnings"] = ["The resume shows no healthcare experience; none was added.",
+                           "Kept the original job titles."]
+    history["warnings"] = ["the resume shows NO healthcare experience -- none was added",
+                           "Scheduling experience is not in the resume."]
+    change = {"section": "Skills", "change": "Reordered skills.", "reason": "Fictional."}
+    profile["changes"] = [change]
+    history["changes"] = [dict(change)]                 # identical changes are never filtered
+    merged = merge_resume_parts(ResumePartProfile.model_validate(profile),
+                                ResumePartHistory.model_validate(history))
+    assert merged.warnings == ["The resume shows no healthcare experience; none was added.",
+                               "Kept the original job titles.",
+                               "Scheduling experience is not in the resume."]
+    assert [c.change for c in merged.changes] == ["Reordered skills.", "Reordered skills."]
+
+
+def test_different_warnings_are_never_merged() -> None:
+    profile, history = halves()
+    profile["warnings"] = ["No healthcare experience in the resume."]
+    history["warnings"] = ["No healthcare experience in the job description."]
+    merged = merge_resume_parts(ResumePartProfile.model_validate(profile),
+                                ResumePartHistory.model_validate(history))
+    assert len(merged.warnings) == 2
+
+
 # --- Duplicates and contradictions ------------------------------------------------------------
 def test_duplicate_and_conflicting_content_is_flagged_never_edited() -> None:
     data = copy.deepcopy(FULL)
@@ -454,3 +481,47 @@ def test_partial_failure_is_not_counted_as_a_retry() -> None:
     profile, _ = mf.resume_messages(mf.resume_demo())
     record = _resume_record([profile, rejected()])
     assert (record.requests, record.retries, record.failed_part) == (1, 0, "history")
+
+
+# --- Per-request records for successful runs too (Q5, TWO_REQUEST_SPLIT section 7) ---------------
+def _with_request_id(message: anthropic.types.Message, request_id: str) -> anthropic.types.Message:
+    message._request_id = request_id  # what the SDK sets from the response header
+    return message
+
+
+def test_successful_resume_keeps_one_metadata_row_per_request() -> None:
+    profile, history = mf.resume_messages(mf.resume_demo())
+    record = _resume_record([_with_request_id(profile, "req_mock_1"), _with_request_id(history, "req_mock_2")])
+    rows = record.request_records
+    assert [(r["part"], r["attempt"], r["request_id"], r["stop_reason"]) for r in rows] == [
+        ("profile", 1, "req_mock_1", "end_turn"), ("history", 1, "req_mock_2", "end_turn")]
+    assert sum(r["input_tokens"] for r in rows) == record.input_tokens
+    assert sum(r["output_tokens"] for r in rows) == record.output_tokens
+    assert round(sum(r["estimated_cost_usd"] for r in rows), 6) == record.estimated_cost_usd
+    assert all(r["latency_s"] is None for r in rows)        # only measured per operation
+    assert set(rows[0]) == {"part", "attempt", "input_tokens", "output_tokens", "estimated_cost_usd",
+                            "latency_s", "stop_reason", "request_id"}   # metadata only, no text
+
+
+def test_validation_retry_row_is_attempt_two_of_its_part() -> None:
+    profile, history = mf.resume_messages(mf.resume_demo())
+    record = _resume_record([mf.message("{not json"), profile, history])
+    assert [(r["part"], r["attempt"]) for r in record.request_records] == [
+        ("profile", 1), ("profile", 2), ("history", 1)]
+
+
+def test_single_request_operation_row_and_report_contain_no_document_text() -> None:
+    dataset = load_dataset()
+    client = mf.ScriptedClient([mf.message(json.dumps(mf.analysis_correct()))])
+    ctx = Context(settings=MOCK_SETTINGS, client_factory=lambda _i, _o: client, mode="mocked")
+    results, _ = run_items(ctx, plan(dataset, case_ids=("partial-01",), operations=("analysis",)), dataset)
+    record = results[0].records[0]
+    assert record.status == "success" and len(record.request_records) == 1
+    row = record.request_records[0]
+    assert row["part"] == "analysis" and row["attempt"] == 1 and row["latency_s"] == record.latency_s
+    report = build_report(mode="mocked", dataset=dataset, plan_args={}, estimate=None, results=results)
+    dumped = json.dumps(report, default=str)
+    assert '"request_records"' in dumped
+    case = dataset.case("partial-01")
+    for line in (case.resume.splitlines()[0], case.job.splitlines()[0], mf.analysis_correct()["summary"]):
+        assert line not in dumped

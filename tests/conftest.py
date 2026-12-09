@@ -24,3 +24,11 @@ def _private_live_mode_and_no_real_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("RESUMEAI_SESSION_BUDGET_USD", raising=False)
     monkeypatch.delenv("RESUMEAI_PDF_ISOLATION", raising=False)
     monkeypatch.delenv("RESUMEAI_SOURCE_URL", raising=False)
+    # Phase 11 step 2: no test may reach a real usage-ledger database by accident.
+    monkeypatch.delenv("RESUMEAI_DATABASE_URL", raising=False)
+    monkeypatch.delenv("RESUMEAI_USER_HASH_KEY", raising=False)
+    monkeypatch.delenv("RESUMEAI_USER_DAILY_LIMIT_USD", raising=False)
+    monkeypatch.delenv("RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD", raising=False)
+    # Phase 11 step 3: privacy notice settings come only from each test.
+    monkeypatch.delenv("RESUMEAI_PRIVACY_CONTACT", raising=False)
+    monkeypatch.delenv("RESUMEAI_DATA_REGION", raising=False)

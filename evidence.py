@@ -212,13 +212,27 @@ def check_evidence(analysis: ResumeAnalysis, resume_text: str, job_text: str) ->
     for i, rewrite in enumerate(analysis.suggested_rewrites):
         require_quote(rewrite.original, resume_text, "unknown_original_bullet",
                       f"suggested_rewrites[{i}].original", "resume")
-        new_numbers = sorted(set(_NUMBER.findall(normalize_text(rewrite.improved))) - resume_numbers)
+        improved_numbers = set(_NUMBER.findall(normalize_text(rewrite.improved)))
+        new_numbers = sorted(improved_numbers - resume_numbers)
+        # P2: resume numbers taken from a different line than the original.
+        moved = sorted((improved_numbers & resume_numbers) - set(_NUMBER.findall(normalize_text(rewrite.original))))
         if new_numbers:
+            elsewhere = f" It also uses {', '.join(moved)} from another resume line." if moved else ""
             issues.append(ValidationIssue(
                 kind="new_number_in_rewrite", severity="warning",
                 location=f"suggested_rewrites[{i}].improved",
                 message=f"The rewrite adds numbers not stated in the resume: {', '.join(new_numbers)}. "
-                        "Use them only if they are true.",
+                        f"Use them only if they are true.{elsewhere}",
+            ))
+        # P2: a stronger ownership verb (or a number moved from another line) is a warning only.
+        verbs = added_ownership_verbs(rewrite.improved, rewrite.original)
+        added = [f'"{v}"' for v in verbs] + ([] if new_numbers else moved)
+        if added:
+            issues.append(ValidationIssue(
+                kind="added_claim_in_rewrite", severity="warning",
+                location=f"suggested_rewrites[{i}].improved",
+                message=f"The rewrite adds {', '.join(added)}, which the original line does not say. "
+                        "Use it only if it is true.",
             ))
     return issues
 
@@ -262,6 +276,53 @@ def detect_prompt_injection(documents: Iterable[tuple[str, str]]) -> list[Valida
                         "words, which can hide instructions. It was treated as data; review the result.",
             ))
     return issues
+
+
+# --- Stronger wording (Phase 11 step 4, P1/P2) -----------------------------------------
+# Ownership and seniority verbs. A rewrite that adds one ("Built" -> "Designed and built",
+# "Led the development of") claims more than its source unless the source says it too.
+_OWNERSHIP_VERBS: dict[str, str] = {
+    "designed": r"design(?:ed|ing)",          # not the noun "design(s)"
+    "architected": r"architect(?:ed|s|ing)?",
+    "led": r"led|leads?|leading",
+    "owned": r"own(?:ed|s|ing)|ownership",     # not the adjective "own"
+    "spearheaded": r"spearhead(?:ed|s|ing)?",
+    "managed": r"manag(?:ed|es|ing|e)",       # not "manager(s)" / "management"
+    "mentored": r"mentor(?:ed|s|ing)?",
+    "launched": r"launch(?:ed|ing)",          # not the noun "launch(es)"
+    "directed": r"direct(?:ed|s|ing)",
+    "headed": r"head(?:ed|s|ing)",
+    "oversaw": r"oversaw|oversee(?:s|ing)?|overseen",
+    "supervised": r"supervis(?:ed|es|ing|e)",
+    "founded": r"found(?:ed|ing)",
+    "pioneered": r"pioneer(?:ed|s|ing)?",
+    "championed": r"champion(?:ed|s|ing)?",
+    "orchestrated": r"orchestrat(?:ed|es|ing|e)",
+    "established": r"establish(?:ed|es|ing)?",
+}
+_OWNERSHIP_PATTERNS = {verb: re.compile(rf"(?<!\w)(?:{pattern})(?!\w)") for verb, pattern in _OWNERSHIP_VERBS.items()}
+# In the SOURCE, forms that are usually nouns ("sales leads", "department heads", "section heading")
+# must not count as the verb, or they would hide an added "Led" / "Headed".
+_SOURCE_OWNERSHIP_PATTERNS = dict(_OWNERSHIP_PATTERNS) | {
+    "led": re.compile(r"(?<!\w)(?:led|leading)(?!\w)"),
+    "headed": re.compile(r"(?<!\w)headed(?!\w)"),
+}
+
+
+def added_ownership_verbs(text: str, source: str) -> list[str]:
+    """Ownership/seniority verbs in `text` (any form) that `source` never uses, in order of
+    appearance. Example: ("Designed and built an API", "Built an API") -> ["designed"].
+    Heuristic: it names the words for a reviewer; it does not judge whether they are true."""
+    text_norm, source_norm = normalize_text(text), normalize_text(source)
+    found = []
+    for verb, pattern in _OWNERSHIP_PATTERNS.items():
+        match = pattern.search(text_norm)
+        if not match or _SOURCE_OWNERSHIP_PATTERNS[verb].search(source_norm):
+            continue
+        if re.search(rf"(?<!\w){re.escape(match.group(0))}(?!\w)", source_norm):
+            continue   # the same word is already in the source ("sales leads" kept as written)
+        found.append((match.start(), match.group(0)))
+    return [word for _, word in sorted(found)]
 
 
 # --- Public helpers reused by resume_validator.py (Phase 7) -----------------------
