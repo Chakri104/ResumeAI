@@ -27,13 +27,15 @@ advisory context) to Claude Sonnet 5.5 and gets a GeneratedResume back:
   resume is returned (an incomplete resume is never presented). A successful request 1 is
   never repeated automatically. Usage of both requests stays in the caller's tracker.
 * API access, retries, errors and usage tracking are all reused from helper.py.
-* The generated resume is never modified here; questionable content is flagged.
+* The generated resume is never modified here; questionable content is flagged. The one
+  exception is metadata: repeated `warnings` from the two requests are shown once.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -161,7 +163,9 @@ def merge_resume_parts(profile: BaseModel, history: BaseModel) -> GeneratedResum
     """Join the two halves into one GeneratedResume and validate it as a whole.
 
     Sections come from exactly one half (the partition is disjoint); `changes` and
-    `warnings` are concatenated in request order. Nothing is edited, reordered or dropped.
+    `warnings` are concatenated in request order. The only thing ever dropped is a repeated
+    warning (both requests often give the same caution): see unique_warnings. Resume
+    content and `changes` are never edited, reordered or dropped.
     Raises ResumeMergeError (no document content in the message) if the result is invalid.
     """
     data: dict[str, object] = {}
@@ -171,6 +175,7 @@ def merge_resume_parts(profile: BaseModel, history: BaseModel) -> GeneratedResum
             data[field_name] = dumped[field_name]
     for field_name in RESUME_SHARED_LISTS:
         data[field_name] = [*profile.model_dump()[field_name], *history.model_dump()[field_name]]
+    data["warnings"] = unique_warnings(data["warnings"])  # type: ignore[arg-type]
     try:
         return GeneratedResume.model_validate(data)
     except ValidationError as exc:
@@ -180,10 +185,31 @@ def merge_resume_parts(profile: BaseModel, history: BaseModel) -> GeneratedResum
         ) from None
 
 
+def _warning_key(text: str) -> str:
+    """Case, whitespace and punctuation folded: 'No healthcare experience.' ==
+    'no healthcare  experience'."""
+    return " ".join(re.sub(r"[^\w\s]", " ", normalize_text(text)).split())
+
+
+def unique_warnings(warnings: list[str]) -> list[str]:
+    """Drop exact and near-duplicate warnings (same words after folding case, whitespace and
+    punctuation), keeping the first in request order. Used for `warnings` only: `changes`
+    are never filtered."""
+    seen: set[str] = set()
+    kept: list[str] = []
+    for warning in warnings:
+        key = _warning_key(warning)
+        if key not in seen:
+            seen.add(key)
+            kept.append(warning)
+    return kept
+
+
 def split_resume(data: dict[str, object]) -> tuple[dict[str, object], dict[str, object]]:
     """The inverse of merge_resume_parts, for fixtures and tests: one full resume (as a dict)
     -> the (profile, history) dicts the two requests would return. Shared lists are split
-    in order, first half to the profile part, so merge(split(x)) == x."""
+    in order, first half to the profile part, so merge(split(x)) == x (when x has no
+    duplicate warnings)."""
     halves: list[dict[str, object]] = []
     for part in ("profile", "history"):
         halves.append({name: data[name] for name in RESUME_PART_SECTIONS[part]})

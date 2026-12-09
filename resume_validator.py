@@ -24,8 +24,12 @@ Limitations (deterministic checks cannot guarantee accuracy)
 ------------------------------------------------------------
 * False negatives: a sentence can reuse the resume's words and still change the meaning
   ("Built a Flask REST API" -> "Led the team that built ..."). Exact quotes prove that text
-  exists, not that the claim drawn from it is fair. Numbers written as words ("forty"),
-  inflated verbs and implied seniority are not detected.
+  exists, not that the claim drawn from it is fair. Numbers written as words ("forty") and
+  implied seniority without a listed verb are not detected. Ownership/seniority verbs
+  missing from the cited quotes ("Designed", "Led", ...) are named and need review (P1), and
+  names, tools and numbers taken from other resume lines are named in the message (P3);
+  both lists are heuristic.
+* Names and terms match their simple singular/plural forms ("API"/"APIs"), see term_forms.
 * False positives: legitimate rewording (synonyms, different date formats, abbreviations)
   can be flagged for review, and capitalised ordinary words in the job description can be
   treated as job-only terms.
@@ -54,9 +58,17 @@ Letters are prose, so they are checked sentence by sentence with the same levels
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 
-from evidence import contains_phrase, find_numbers, normalize_text, quote_in_source, shorten
+from evidence import (
+    added_ownership_verbs,
+    contains_phrase,
+    find_numbers,
+    normalize_text,
+    quote_in_source,
+    shorten,
+)
 from schemas import (
     ClaimCategory,
     FactCheck,
@@ -126,6 +138,28 @@ class SourceIndex:
             return "paraphrase"
         return None
 
+    def closest_line(self, text: str) -> str:
+        """The resume line sharing the most key words with `text` (at least three), or the
+        whole resume when no line is that close (the text is new, not a rewording)."""
+        tokens = key_tokens(text)
+        best, best_overlap = self.resume_text, 2
+        for line in self.resume_text.splitlines():
+            overlap = len(tokens & key_tokens(line))
+            if overlap > best_overlap:
+                best, best_overlap = line, overlap
+        return best
+
+    def context_from_elsewhere(self, text: str, quoted: str) -> list[str]:
+        """P3: names, tools and numbers in `text` that the cited quotes do not contain but the
+        resume does elsewhere, i.e. context combined from other lines. Only capitalised
+        words, acronyms and numbers count (not ordinary words), to keep the list short."""
+        quoted_norm = normalize_text(quoted)
+        names = [t for t in _capitalised_terms(text)
+                 if not contains_term(t, quoted_norm, quoted)
+                 and contains_term(t, self.resume_norm, self.resume_text)]
+        numbers = sorted((find_numbers(text) & self.resume_numbers) - find_numbers(quoted))
+        return list(dict.fromkeys(names)) + numbers
+
     def in_job_only(self, phrase: str) -> bool:
         return contains_phrase(phrase, self.job_norm) and self.phrase_level(phrase) is None
 
@@ -133,6 +167,95 @@ class SourceIndex:
         """Job-description terms that appear in `text` but not in the resume."""
         text_norm = normalize_text(text)
         return sorted(t for t in self.job_only_terms if contains_phrase(t, text_norm))
+
+
+_SIBILANTS = ("s", "x", "z", "ch", "sh")
+
+
+def term_forms(term: str) -> list[str]:
+    """The term plus its simple singular/plural forms. Only the last word changes, and only for:
+
+    - acronyms: 'API' <-> 'APIs', 'LLM' <-> 'LLMs' (all capitals, optionally with a plural 's');
+    - lower-case words: 'schema' <-> 'schemas', 'query' <-> 'queries', 'class' -> 'classes'.
+
+    Any other capitalised or mixed-case word ('Windows', 'Teams', 'Kafka', 'SaaS', 'iOS') keeps
+    its exact form: lookups are case-folded, so singularising a product name would let an ordinary
+    word ('window', 'team') vouch for it and hide an invented claim.
+    """
+    head, _, last = term.rpartition(" ")
+    prefix = f"{head} " if head else ""
+    forms = [last]
+    if len(last) >= 2 and last.isupper() and last.isalpha():
+        if not last.endswith("S"):
+            forms.append(f"{last}s")                  # API -> APIs (not AWS -> AWSs)
+    elif len(last) >= 3 and last[-1] == "s" and last[:-1].isupper() and last[:-1].isalpha():
+        forms.append(last[:-1])                       # APIs -> API, LLMs -> LLM
+    elif last.islower() and last.isalpha():
+        if last.endswith("ies") and len(last) >= 5:
+            forms.append(f"{last[:-3]}y")             # queries -> query
+        elif last.endswith(tuple(f"{x}es" for x in _SIBILANTS)) and len(last) >= 5:
+            forms.append(last[:-2])                   # classes -> class
+        elif last.endswith("s") and len(last) >= 4 and not last.endswith(("ss", "us", "is")):
+            forms.append(last[:-1])                   # schemas -> schema (not status, redis)
+        elif last.endswith(_SIBILANTS):
+            forms.append(f"{last}es")                 # class -> classes, status -> statuses
+        elif len(last) > 2 and last.endswith("y") and last[-2] not in "aeiou":
+            forms.append(f"{last[:-1]}ies")           # query -> queries
+        else:
+            forms.append(f"{last}s")                  # schema -> schemas
+    return [f"{prefix}{form}" for form in dict.fromkeys(forms)]
+
+
+def _is_acronym(word: str) -> bool:
+    """'API', 'LLMs', 'IT': all capitals, optionally with a plural 's'."""
+    stem = word[:-1] if word.endswith("s") else word
+    return len(stem) >= 2 and stem.isalpha() and stem.isupper()
+
+
+def _contains_exact_case(phrase: str, source_raw: str) -> bool:
+    """Whole-word, CASE-SENSITIVE match (after NFKC and whitespace folding, no casefold)."""
+    text = " ".join(unicodedata.normalize("NFKC", source_raw).split())
+    return re.search(rf"(?<![A-Za-z0-9]){re.escape(phrase)}(?![A-Za-z0-9])", text) is not None
+
+
+def contains_term(term: str, source_normalized: str, source_raw: str | None = None) -> bool:
+    """contains_phrase, accepting simple singular/plural variants (term_forms). Used where a
+    name or term is looked up, never for exact quotes.
+
+    The term itself matches case-insensitively, as before. Acronym variants ('API' -> 'APIs')
+    must match with their capitals in `source_raw`: case-folded, the plural of a two-letter
+    acronym is often an ordinary word ('IT' -> 'its', 'HA' -> 'has'), which must never vouch for
+    it. Without `source_raw` acronym variants are not used at all (conservative).
+    """
+    forms = term_forms(term)
+    if contains_phrase(forms[0], source_normalized):
+        return True
+    acronym = _is_acronym(term.rpartition(" ")[2])
+    for form in forms[1:]:
+        if not acronym:
+            if contains_phrase(form, source_normalized):
+                return True
+        elif source_raw is not None and _contains_exact_case(form, source_raw):
+            return True
+    return False
+
+
+def _listed(words: list[str]) -> str:
+    return ", ".join(f'"{w}"' for w in words)
+
+
+def _capitalised_terms(text: str) -> list[str]:
+    """Capitalised words, acronyms and words with digits, except the first word of each
+    sentence (capitalised anyway) and ordinary capitalised words."""
+    terms: list[str] = []
+    for sentence in re.split(r"(?<=[.!?:;])\s+", text):
+        words = re.findall(r"[A-Za-z0-9][A-Za-z0-9+#.\-]*[A-Za-z0-9+#]|[A-Za-z]", sentence)
+        for word in words[1:]:
+            word = word.strip(".-")
+            if (word and not word.isdigit() and word.casefold() not in _COMMON_CAPITALISED
+                    and (any(c.isupper() for c in word) or any(c.isdigit() for c in word))):
+                terms.append(word)
+    return terms
 
 
 def _months_in(normalized: str) -> set[str]:
@@ -164,7 +287,7 @@ def job_only_terms(job_text: str, resume_text: str) -> set[str]:
                     continue
                 if word.isdigit() or word.casefold() in _COMMON_CAPITALISED:
                     continue
-                if not contains_phrase(word, resume_norm):
+                if not contains_term(word, resume_norm, resume_text):
                     terms.add(word)
     return terms
 
@@ -274,9 +397,21 @@ class _Checks:
             self.add(location, category, "needs_review", item.text,
                      "No source quote given. Check this statement against your resume.")
         elif found == total:
-            self.add(location, category, "paraphrase", item.text,
-                     "Reworded from the quoted resume lines. A matching quote does not prove the "
-                     "new wording is accurate: read it.")
+            quoted = "\n".join(item.source_quotes)
+            verbs = added_ownership_verbs(item.text, quoted)
+            context = self.index.context_from_elsewhere(item.text, quoted)
+            message = ("Reworded from the quoted resume lines. A matching quote does not prove the "
+                       "new wording is accurate: read it.")
+            if verbs:
+                message += f" Adds {_listed(verbs)}, which the quoted lines do not say."
+            if context:
+                message += (f" Also uses {', '.join(context)} from elsewhere in your resume, not from the "
+                            "quoted lines: check they belong together.")
+            self.add(location, category, "paraphrase", item.text, message)
+            if verbs:   # P1: a stronger ownership or seniority claim needs a person to confirm it
+                self.add(location, category, "needs_review", item.text,
+                         f"Adds {_listed(verbs)}, a stronger claim of ownership or seniority than the "
+                         "quoted resume lines make. Keep it only if it is true.")
         else:
             self.add(location, category, "needs_review", item.text,
                      "Some of its source quotes could not be found in the resume.")
@@ -387,6 +522,11 @@ def check_edited_text(location: str, text: str, resume_text: str, job_text: str)
             checks.add(where, "edited_text", "needs_review", line,
                        f"Mentions {', '.join(terms)} from the job description but not your original "
                        "resume. Keep it only if it is true.")
+        verbs = added_ownership_verbs(line, index.closest_line(line))
+        if verbs:   # P1
+            checks.add(where, "edited_text", "needs_review", line,
+                       f"Adds {_listed(verbs)}, a stronger claim of ownership or seniority than your "
+                       "original resume line. Keep it only if it is true.")
     return checks.items
 
 
@@ -474,8 +614,9 @@ class _LetterChecks(_Checks):
         self.employer_terms: tuple[str, ...] = ()  # verified employer name and role title
 
     def known_anywhere(self, term: str) -> bool:
-        return any(contains_phrase(term, norm) for norm in
-                   (self.index.resume_norm, self.index.job_norm, self.notes_norm, self.manager_norm))
+        return any(contains_term(term, norm, raw) for norm, raw in (
+            (self.index.resume_norm, self.index.resume_text), (self.index.job_norm, self.index.job_text),
+            (self.notes_norm, self.notes), (self.manager_norm, self.manager)))
 
     def notes_quotes(self, quotes: Iterable[str], location: str) -> tuple[int, int]:
         found = total = 0
@@ -505,7 +646,7 @@ class _LetterChecks(_Checks):
         for phrase in self.employer_terms:
             term_text = re.sub(re.escape(phrase), " ", term_text, flags=re.IGNORECASE)
         job_terms = [t for t in self.index.job_terms_in(term_text)
-                     if not contains_phrase(t, self.notes_norm)]
+                     if not contains_term(t, self.notes_norm, self.notes)]
         if job_terms and first_person:
             if _EXPERIENCE_CLAIM.search(sentence):
                 self.add(location, "skill", "unsupported", sentence,

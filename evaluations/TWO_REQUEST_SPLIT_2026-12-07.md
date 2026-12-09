@@ -140,3 +140,20 @@ Check especially:
   filtering in the merge, or by giving warnings to one request only).
 - Q5. Runner: persist per-request records (part, tokens, latency, request ID) for successes.
 - The six known gaps (P1-P3) remain pinned as strict xfails.
+
+### Status (2026-12-09, Phase 11 step 4 part A, offline only; no live run)
+
+- Q1: fixed. Name/term lookups in the fact checks accept simple singular/plural forms
+  (`resume_validator.term_forms` / `contains_term`); the section 5 sentence no longer gets
+  "Names API". Terms absent in every form are still flagged (tests in `tests/test_cover_letter.py`).
+- Q2: fixed in the evaluator only (`metrics_generation.without_fictional_marker`); the app is unchanged.
+- Q3: prompt changed (cover letter writing rules: 250-400 word target, more detail only from the
+  sources, a shorter letter plus a warning when the sources do not support more). `max_tokens`
+  unchanged; the demo letter (223 words) is unchanged. Effect on live output NOT MEASURED.
+- Q4: fixed. `merge_resume_parts` drops exact/near-duplicate `warnings` (case, whitespace and
+  punctuation folded; first kept). `changes` are never filtered.
+- Q5: fixed. Every operation record carries `request_records` (part, attempt, tokens, estimated
+  cost, stop reason, request ID; latency only when the operation sent one request), successes included.
+- P1-P3: fixed in the deterministic checks; the six strict xfails are removed and the tests kept.
+  The demo resume's "Led weekly lab sessions" (the resume says "Ran") was reworded to "Ran weekly
+  Python lab sessions ..." because P1 correctly flagged it.

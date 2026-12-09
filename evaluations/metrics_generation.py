@@ -173,7 +173,16 @@ def job_header(job_text: str) -> tuple[str | None, str | None]:
     if " - " not in first:
         return None, None
     role, employer = first.split(" - ", 1)
-    return role.strip(), re.sub(r"\s*\(fictional[^)]*\)\s*$", "", employer).strip()
+    return role.strip(), without_fictional_marker(employer)
+
+
+_FICTIONAL_MARKER = re.compile(r"\s*\(fictional[^)]*\)\s*$", re.IGNORECASE)
+
+
+def without_fictional_marker(name: str) -> str:
+    """'Lumen Health (fictional company)' -> 'Lumen Health'. The dataset marks every
+    organisation as fictional; the marker is not part of the name (evaluator only)."""
+    return _FICTIONAL_MARKER.sub("", name).strip()
 
 
 def _sentences(text: str) -> list[str]:
@@ -238,7 +247,8 @@ def evaluate_letter(
 
     role, employer = job_header(case.job)
     result.candidate_name_ok = (letter.candidate_name or "").casefold() == case.contact_name.casefold()
-    result.employer_ok = None if employer is None else (letter.employer_name or "").casefold() == employer.casefold()
+    result.employer_ok = None if employer is None else (
+        without_fictional_marker(letter.employer_name or "").casefold() == employer.casefold())
     result.role_ok = None if role is None else (letter.target_role or "").casefold() == role.casefold()
     result.greeting_ok = letter.greeting.strip().casefold().startswith(GREETINGS)
     result.sign_off_ok = letter.sign_off.strip().rstrip(",").casefold() in SIGN_OFFS

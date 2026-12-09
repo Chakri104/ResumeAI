@@ -34,6 +34,7 @@ from evaluations.costs import (
     estimate_input_tokens,
     estimate_part_input_tokens,
     part_worst_usd,
+    request_records,
 )
 from evaluations.dataset import Attack, Dataset, GoldenCase, attack_inputs
 from evaluations.metrics_generation import LetterEval, ResumeEval, evaluate_letter, evaluate_resume, resume_plain_text
@@ -195,8 +196,12 @@ class Context:
 
 def _run_op(ctx: Context, item: RunItem, operation: str, call: Callable[[Any, UsageTracker], Any],
             worst_usd: float, result: ItemResult,
-            logical_sent: Callable[[], int] | None = None) -> tuple[Any, str | None]:
+            logical_sent: Callable[[], int] | None = None,
+            part_starts: Callable[[], list[tuple[str, int]]] | None = None) -> tuple[Any, str | None]:
     """Execute one operation; always append an OperationRecord. Returns (value, failure).
+
+    The record carries one metadata row per billed request (success or failure); for the
+    resume, `part_starts` says where each part's requests begin.
 
     retries = billed requests - logical requests sent. A single-request operation sends one
     logical request; the resume reports how many of its two parts were sent (`logical_sent`),
@@ -238,6 +243,8 @@ def _run_op(ctx: Context, item: RunItem, operation: str, call: Callable[[Any, Us
         request_id=details.request_id if details else None,
         error_retryable=details.retryable if details else None,
         failed_part=part, parts_completed=parts_done,
+        request_records=request_records(tracker.records, operation, part_starts() if part_starts else (),
+                                        None if failure == "skipped_budget" else latency),
     ))
     if failure in ABORTING_FAILURES or failure == "skipped_budget":
         raise AbortRun(failure)
@@ -280,7 +287,9 @@ def execute(ctx: Context, item: RunItem, dataset: Dataset, result: ItemResult | 
                 context = analysis_context(step1)
                 worst = estimate("resume", estimate_input_tokens("resume", resume, job, context=context),
                                  pricing).worst_usd
-                parts_sent: list[str] = []
+                # (part name, index of its first request in the operation's tracker)
+                parts_sent: list[tuple[str, int]] = []
+                active: list[UsageTracker] = []
 
                 def before_part(part, used_usd, _context=context):  # type: ignore[no-untyped-def]
                     # Checked before EACH of the two requests: what this operation has already
@@ -289,14 +298,17 @@ def execute(ctx: Context, item: RunItem, dataset: Dataset, result: ItemResult | 
                         part_worst = part_worst_usd(part.name, estimate_part_input_tokens(
                             part.name, resume, job, context=_context), pricing)
                         ctx.guard.check(used_usd + part_worst)
-                    parts_sent.append(part.name)   # this part's first attempt is about to be sent
+                    # this part's first attempt is about to be sent
+                    parts_sent.append((part.name, active[0].request_count if active else 0))
+
+                def call_resume(client, tracker):  # type: ignore[no-untyped-def]
+                    active[:] = [tracker]
+                    return generate_resume(resume, job, step1, GenerationPreferences(), settings=ctx.settings,
+                                           client=client, tracker=tracker, before_request=before_part)
 
                 generated, failures["resume"] = _run_op(
-                    ctx, item, "resume",
-                    lambda client, tracker: generate_resume(resume, job, step1, GenerationPreferences(),
-                                                            settings=ctx.settings, client=client,
-                                                            tracker=tracker, before_request=before_part),
-                    worst, result, logical_sent=lambda: len(parts_sent))
+                    ctx, item, "resume", call_resume, worst, result,
+                    logical_sent=lambda: len(parts_sent), part_starts=lambda: list(parts_sent))
             result.resume = evaluate_resume(
                 case, generated.resume if generated else None, generated.fact_checks if generated else None,
                 dataset.aliases, run_id=item.run_id, failure=failures["resume"])

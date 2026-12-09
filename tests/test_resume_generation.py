@@ -384,8 +384,10 @@ def test_quote_match_is_never_treated_as_proof() -> None:
     data = generated()
     data["experience"][0]["bullets"][0]["text"] = "Architected the company's entire API platform."
     checks = [c for c in checks_for(data) if c.location == "experience[0].bullets[0]"]
-    assert [c.level for c in checks] == ["paraphrase"]  # flagged to read, never "supported"
+    # Flagged to read, never "supported"; the added ownership verb also needs review (P1).
+    assert [c.level for c in checks] == ["paraphrase", "needs_review"]
     assert "does not prove" in checks[0].message
+    assert "architected" in checks[0].message.lower() and "architected" in checks[1].message.lower()
 
 
 def test_bullet_with_job_terms_is_unsupported_but_summary_needs_review() -> None:

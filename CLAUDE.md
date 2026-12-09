@@ -66,7 +66,7 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 8. PDF export (reportlab) and cover letter generation  <- complete
 9. Testing and evaluation  <- complete (framework; live results pending)
 10. Production readiness, security hardening, GitHub preparation  <- complete (public demo deployed)
-11. Invite-only beta for real users  <- in progress (steps 1-3 of 5: sign-in + invite list, persistent limits, privacy notice + consent + deletion)
+11. Invite-only beta for real users  <- in progress (steps 1-3 of 5 done; step 4 part A offline quality fixes done)
 
 ## Model decision: Claude Sonnet 5.5 only
 
@@ -240,7 +240,9 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 - One request (`COVER_LETTER_MAX_TOKENS=4_000`, effort low, thinking off). `letter_pending`
   pattern; regeneration requires `letter_confirm_regenerate`. `letter_usage` is the third usage
   list; reset clears `letter_*` content, notes and exports, never usage.
-- Letter checks never mark a letter "verified". Demo `examples/sample_cover_letter.json`
+- Letter checks never mark a letter "verified". The prompt states the 250-400 word target and that
+  extra length may come only from the sources; a shorter letter plus a warning is correct otherwise.
+  Demo `examples/sample_cover_letter.json`
   (`{"_note", "preferences", "letter"}`) must stay at 0 unsupported / needs_review - tested.
 
 ## Evaluation rules (Phase 9)
@@ -276,7 +278,25 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 - Generation metrics (fabrications, fact preservation, unsupported claims) are NOT MEASURED unless a
   valid document was evaluated; failed/rejected attempts never count (`report.generation_summary`).
 - Known quality gaps are pinned as `xfail(strict=True, raises=AssertionError)` in
-  `tests/test_quality_findings.py`; when a gap is fixed, remove its marker.
+  `tests/test_quality_findings.py`; when a gap is fixed, remove its marker. P1-P3 were fixed
+  2026-12-09 (no pinned gaps remain).
+- Stronger wording (Phase 11 step 4): an ownership/seniority verb (`evidence.added_ownership_verbs`:
+  designed, led, architected, owned, managed, ...) absent from the cited quotes adds a separate
+  needs_review check AFTER the paraphrase check (whose message also names it); edited text compares
+  with the closest resume line. Names/tools/numbers taken from other resume lines are named in the
+  paraphrase message only (P3, no level change). Name/term lookups accept simple singular/plural
+  forms (`resume_validator.term_forms` / `contains_term`, never for exact quotes) ONLY for acronyms
+  (API/APIs) and lower-case words (schema/schemas). Capitalised names ("Windows", "Teams") keep their exact
+  form: lookups are case-folded, so an ordinary word must never vouch for a product name. Acronym variants
+  match CASE-SENSITIVELY in the original text (`contains_term(term, norm, raw)`; "IT" is never vouched for by
+  "its", "HA" by "has"); without the raw text they are not used.
+- `merge_resume_parts` drops exact/near-duplicate `warnings` (case/whitespace/punctuation folded,
+  first kept). Nothing else is ever dropped; `changes` are never filtered.
+- Analysis rewrites: `check_evidence` warns (`added_claim_in_rewrite`, warning only, never changes the
+  score) when `improved` adds an ownership verb or a resume number not in `original`.
+- Runner records carry `request_records` per billed request (part, attempt, tokens, cost, stop reason,
+  request ID; latency only for single-request operations). Metadata only.
+- `employer_ok` ignores the dataset's "(fictional ...)" marker (evaluator only).
 - Pilot results: `evaluations/PILOT_EVALUATION.md` (baseline, unchanged), `REMEDIATION_2026-12-07.md` and
   `TWO_REQUEST_SPLIT_2026-12-07.md` (probes, split, first complete live workflow, findings Q1-Q5).
 - **Known findings** (`evaluations/SECURITY_AUDIT.md`):
