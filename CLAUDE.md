@@ -405,7 +405,11 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 - Defaults: thinking off, effort `low`, `max_tokens=1024`. Raise per call only when needed.
 - Retries: the SDK retries 429/5xx/network/timeouts (`ANTHROPIC_MAX_RETRIES`, default 2). Never add
   an app-level loop for those. `llm_json` may re-ask at most `validation_retries` (default 1)
-  times for invalid output only; refusals and truncation are never retried.
+  times for invalid output only; refusals and truncation are never retried. The re-ask (beta bug
+  2026-12-09) repeats the same request plus a note listing `helper.validation_problems()` (field
+  paths and limits only, never rejected values); the same sanitised list is logged and kept on
+  `LLMInvalidOutputError.validation_problems`. The API sees item/length limits only as description
+  hints, so Pydantic can still reject a reply.
 - Every call is recorded in `helper.usage_tracker` (tokens, estimated cost, stop reason, request
   ID). Estimates only; the Anthropic Console is the billing source of truth.
 - Tests use mocked clients. Live calls require the owner's explicit permission.

@@ -210,6 +210,7 @@ def _run_op(ctx: Context, item: RunItem, operation: str, call: Callable[[Any, Us
     config = CONFIGS[operation]
     tracker = UsageTracker()
     value, failure, latency, details, part, parts_done = None, None, None, None, None, None
+    problems: str | None = None   # sanitised field paths/limits of an invalid output (no content)
     try:
         if ctx.guard is not None:
             ctx.guard.check(worst_usd)
@@ -224,6 +225,7 @@ def _run_op(ctx: Context, item: RunItem, operation: str, call: Callable[[Any, Us
         details = getattr(exc, "details", None)   # helper.APIErrorDetails, sanitized
         part = getattr(exc, "generation_part", None)
         parts_done = getattr(exc, "generation_parts_completed", None)
+        problems = "; ".join(getattr(exc, "validation_problems", ())) or None
     cost = tracker.total_cost_usd
     if ctx.guard is not None:
         ctx.guard.record(cost)
@@ -239,7 +241,7 @@ def _run_op(ctx: Context, item: RunItem, operation: str, call: Callable[[Any, Us
         failure_category=failure,
         error_status=details.status if details else None,
         error_type=details.error_type if details else None,
-        error_message=details.message if details else None,
+        error_message=details.message if details else problems,
         request_id=details.request_id if details else None,
         error_retryable=details.retryable if details else None,
         failed_part=part, parts_completed=parts_done,

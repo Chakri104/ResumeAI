@@ -175,7 +175,13 @@ class LLMEmptyResponseError(LLMError):
 
 
 class LLMInvalidOutputError(LLMError):
-    """Structured output was not valid JSON or did not match the schema."""
+    """Structured output was not valid JSON or did not match the schema.
+
+    `validation_problems` holds sanitised field paths and limits from the last attempt
+    (see `validation_problems()`), never the rejected values.
+    """
+
+    validation_problems: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -620,23 +626,102 @@ def llm_json(
         "format": {"type": "json_schema", "schema": anthropic.transform_schema(schema)},
     }
 
+    problems: list[str] = []
     for attempt in range(validation_retries + 1):
-        response = _call_api(client, request)
+        attempt_request = _with_validation_feedback(request, problems) if problems else request
+        response = _call_api(client, attempt_request)
         _record_usage(response, "json", settings, tracker)
         _check_stop_reason(response)
         text = _extract_text(response)
         try:
             return schema.model_validate_json(text)
         except ValidationError as exc:
-            # Log the error count only - the payload may contain resume data.
+            problems = validation_problems(exc)
+            # Field paths and constraint names only: never the rejected values (resume data).
             logger.warning(
-                "Structured output failed validation (%d errors), attempt %d/%d",
-                exc.error_count(), attempt + 1, validation_retries + 1,
+                "Structured output failed validation for %s (%d errors), attempt %d/%d: %s",
+                schema.__name__, exc.error_count(), attempt + 1, validation_retries + 1,
+                "; ".join(problems),
             )
-    raise LLMInvalidOutputError(
+    error = LLMInvalidOutputError(
         f"Claude's output did not match the {schema.__name__} schema "
         f"after {validation_retries + 1} attempt(s)."
     )
+    error.validation_problems = tuple(problems)
+    raise error
+
+
+# Pydantic error types -> a safe description. The rejected input and Pydantic's own message
+# are never used: they can contain document text.
+_PROBLEM_TEXT = {
+    "too_long": "at most {max_length} items allowed, got {actual_length}",
+    "too_short": "at least {min_length} item(s) required, got {actual_length}",
+    "string_too_long": "at most {max_length} characters allowed",
+    "string_too_short": "must not be empty",
+    "missing": "required field is missing",
+    "extra_forbidden": "field is not allowed",
+    "json_invalid": "the reply is not valid JSON",
+    "string_type": "must be a string",
+    "list_type": "must be a list",
+    "model_type": "must be an object",
+    "dict_type": "must be an object",
+}
+_SAFE_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
+MAX_REPORTED_PROBLEMS = 8
+
+
+def _field_path(loc: tuple[Any, ...]) -> str:
+    """'experience[2].bullets' from a Pydantic location; unexpected keys become '?'."""
+    path = ""
+    for part in loc[:8]:
+        if isinstance(part, int):
+            path += f"[{part}]"
+        elif isinstance(part, str) and _SAFE_FIELD.fullmatch(part):
+            path += f".{part}" if path else part
+        else:
+            path += ".?" if path else "?"
+    return path or "(whole reply)"
+
+
+def validation_problems(exc: ValidationError) -> list[str]:
+    """Sanitised descriptions of a validation failure: field paths and limits only.
+
+    Safe to log and to send back to Claude: it never includes the rejected values.
+    """
+    problems: list[str] = []
+    for error in exc.errors(include_url=False, include_input=False)[:MAX_REPORTED_PROBLEMS]:
+        context = {key: value for key, value in (error.get("ctx") or {}).items() if isinstance(value, int)}
+        template = _PROBLEM_TEXT.get(error["type"])
+        try:
+            detail = template.format(**context) if template else f"invalid ({error['type']})"
+        except (KeyError, IndexError):
+            detail = f"invalid ({error['type']})"
+        loc = tuple(error["loc"])
+        if error["type"] == "extra_forbidden" and loc:
+            loc = (*loc[:-1], "")   # an unexpected key's name is model-written text: never echoed
+        problems.append(f"{_field_path(loc)}: {detail}")
+    if exc.error_count() > MAX_REPORTED_PROBLEMS:
+        problems.append(f"... and {exc.error_count() - MAX_REPORTED_PROBLEMS} more")
+    return problems
+
+
+def _with_validation_feedback(request: dict[str, Any], problems: list[str]) -> dict[str, Any]:
+    """A copy of `request` whose user message also says why the previous reply was rejected.
+
+    The original prompt is unchanged; the note names fields and limits only (no content).
+    """
+    prompt = request["messages"][0]["content"]
+    note = (
+        "Your previous reply was rejected because it did not meet the required format:\n"
+        + "\n".join(f"- {problem}" for problem in problems)
+        + "\nReply again with the complete JSON. Respect every limit stated in the field "
+        "descriptions (item counts and lengths). To stay within a limit, combine related items or "
+        "shorten the wording; never add facts that are not in the documents."
+    )
+    return {**request, "messages": [{"role": "user", "content": [
+        {"type": "text", "text": prompt},
+        {"type": "text", "text": note},
+    ]}]}
 
 
 # ---------------------------------------------------------------------------
