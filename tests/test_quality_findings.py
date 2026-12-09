@@ -231,3 +231,19 @@ def test_unchanged_line_with_a_noun_form_is_not_flagged() -> None:
     line = "Generated 40 qualified sales leads per month for 3 regions."
     assert added_ownership_verbs(line, line) == []
     assert added_ownership_verbs("Led 3 regions.", line) == ["led"]   # a real added verb still counts
+
+
+def test_employer_name_without_its_bracketed_note_is_still_the_employer() -> None:
+    """Live eval 2026-12-09 (partial-01): "contribute to Contoso Labs" was flagged as claiming
+    experience with "Contoso, Labs" because the verified name carried "(fictional company)"."""
+    from resume_validator import check_cover_letter
+    from schemas import GeneratedCoverLetter
+
+    data = json.loads((EXAMPLES_DIR / "sample_cover_letter.json").read_text())["letter"]
+    job = JOB + "\nEmployer: Contoso Labs (fictional company). Contoso Labs builds data tools.\n"
+    data["employer_name"] = "Contoso Labs (fictional company)"
+    data["closing"] = {"text": "I would welcome the opportunity to discuss how my Python experience could "
+                               "contribute to Contoso Labs.", "source_quotes": [], "user_context_quotes": []}
+    checks = check_cover_letter(GeneratedCoverLetter.model_validate(data), RESUME, job)
+    assert not [c for c in checks if c.location.startswith("closing") and "Contoso" in c.message]
+    assert any(c.location == "employer_name" and c.level == "supported" for c in checks)

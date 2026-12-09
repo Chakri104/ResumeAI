@@ -745,6 +745,10 @@ def check_cover_letter(
             checks.add("employer_name", "employer", "supported", letter.employer_name,
                        "Employer named in the job description.")
             checks.employer_terms += (letter.employer_name,)
+            # "Contoso Labs (fictional company)" is also referred to as "Contoso Labs" in the letter.
+            short = re.sub(r"\s*\([^()]*\)\s*$", "", letter.employer_name).strip()
+            if short and short != letter.employer_name and contains_phrase(short, index.job_norm):
+                checks.employer_terms += (short,)
         else:
             checks.add("employer_name", "employer", "unsupported", letter.employer_name,
                        "Employer not stated in the job description.")
