@@ -39,6 +39,14 @@ Persistent spending limits (beta only, Phase 11 step 2; enforced in Postgres by 
 The two secrets are only checked for presence here; they are never stored in ModeConfig or
 named with their values in any problem text. usage_limits reads them at use time.
 
+Privacy notice (beta only, Phase 11 step 3; shown by privacy_notice.py):
+
+    RESUMEAI_PRIVACY_CONTACT   the operator's email for privacy requests and grievances (required for
+                               beta). Published in the notice, so unlike the secrets it IS kept in
+                               ModeConfig.
+    RESUMEAI_DATA_REGION       optional label for where the database is hosted, e.g.
+                               "AWS US East (Ohio)" (letters, digits, spaces and ().,- only; max 60)
+
 Source-code link (AGPL-3.0 section 13), shown on every page in both modes:
 
     RESUMEAI_SOURCE_URL   an https:// URL of the public repository; overrides DEFAULT_SOURCE_URL
@@ -73,11 +81,17 @@ MAX_PERSISTENT_LIMIT_USD = 100.00
 DATABASE_URL_VARIABLE = "RESUMEAI_DATABASE_URL"     # secret: never stored or shown
 USER_HASH_KEY_VARIABLE = "RESUMEAI_USER_HASH_KEY"   # secret: never stored or shown
 MIN_USER_HASH_KEY_CHARS = 32
+PRIVACY_CONTACT_VARIABLE = "RESUMEAI_PRIVACY_CONTACT"   # published in the privacy notice
+DATA_REGION_VARIABLE = "RESUMEAI_DATA_REGION"           # optional, published in the privacy notice
+MAX_CONTACT_CHARS = 254
 DEFAULT_SOURCE_URL = "https://github.com/Chakri104/ResumeAI"
 LICENCE_NAME = "AGPL-3.0-or-later"
 COPYRIGHT_NOTICE = "Copyright (C) 2026 the ResumeAI author"
 # Strict on purpose: the URL is rendered as a Markdown link, so only plain URL characters pass.
 _EMAIL_PATTERN = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+")
+# Stricter than the invite-list pattern: the contact is published, so only plain address characters.
+_CONTACT_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+_DATA_REGION_PATTERN = re.compile(r"[A-Za-z0-9 ().,-]{1,60}")
 _SOURCE_URL_PATTERN = re.compile(r"https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._~/-]*)?")
 
 
@@ -107,6 +121,8 @@ class ModeConfig:
     viewer: Viewer = ANONYMOUS
     user_daily_limit_usd: float = DEFAULT_USER_DAILY_LIMIT_USD        # beta, persistent (Postgres)
     global_monthly_limit_usd: float = DEFAULT_GLOBAL_MONTHLY_LIMIT_USD  # beta, persistent (Postgres)
+    privacy_contact: str | None = None   # beta: the operator's published privacy contact (validated)
+    data_region: str | None = None       # beta: optional published database region label (validated)
 
     @property
     def is_beta(self) -> bool:
@@ -179,12 +195,18 @@ def load_mode_config() -> ModeConfig:
         # Persistent limits are required for a beta: without them invited users are blocked (fail closed).
         problems += limit_problems
         problems += beta_storage_problems(file_values)
+    contact, region, privacy_problems = privacy_settings(file_values)
+    if mode == "beta":
+        # Without a privacy contact the notice is incomplete, so invited users are blocked.
+        problems += privacy_problems
     # The base config is never live for a beta deployment: effective_config() decides per viewer.
     return ModeConfig(mode="live" if mode == "live" else "demo", session_budget_usd=budget,
                       problems=tuple(problems), pdf_isolation=isolation,
                       source_url=source_url(file_values), deployment=mode,
                       beta_emails=beta_emails if mode == "beta" else frozenset(),
-                      user_daily_limit_usd=daily, global_monthly_limit_usd=monthly)
+                      user_daily_limit_usd=daily, global_monthly_limit_usd=monthly,
+                      privacy_contact=contact if mode == "beta" else None,
+                      data_region=region if mode == "beta" else None)
 
 
 def _money_setting(name: str, default: float, maximum: float, file_values: dict[str, str | None],
@@ -216,6 +238,28 @@ def beta_storage_problems(file_values: dict[str, str | None] | None = None) -> l
     return problems
 
 
+def privacy_settings(file_values: dict[str, str | None]) -> tuple[str | None, str | None, list[str]]:
+    """(contact, data_region, problems). Invalid values are dropped, never shown, and named in a problem."""
+    problems: list[str] = []
+    raw_contact = _setting(PRIVACY_CONTACT_VARIABLE, file_values).strip()
+    contact: str | None = raw_contact
+    if not raw_contact:
+        contact = None
+        problems.append(f"{PRIVACY_CONTACT_VARIABLE} is not set: the privacy notice needs a contact "
+                        "address, so live AI stays off.")
+    elif len(raw_contact) > MAX_CONTACT_CHARS or not _CONTACT_PATTERN.fullmatch(raw_contact):
+        contact = None
+        problems.append(f"{PRIVACY_CONTACT_VARIABLE} must be one email address: the privacy notice needs "
+                        "a contact address, so live AI stays off.")
+    raw_region = _setting(DATA_REGION_VARIABLE, file_values).strip()
+    region: str | None = raw_region or None
+    if raw_region and not _DATA_REGION_PATTERN.fullmatch(raw_region):
+        region = None
+        problems.append(f"{DATA_REGION_VARIABLE} may contain only letters, digits, spaces and ( ) . , - "
+                        "(at most 60 characters).")
+    return contact, region, problems
+
+
 def database_url() -> str:
     """The Postgres connection string, read at use time. A secret: never store, log or show it."""
     return _setting(DATABASE_URL_VARIABLE, _env_file_values()).strip()
@@ -224,6 +268,11 @@ def database_url() -> str:
 def user_hash_key() -> bytes:
     """The HMAC key for pseudonymising emails, read at use time. A secret: never store or show it."""
     return _setting(USER_HASH_KEY_VARIABLE, _env_file_values()).strip().encode("utf-8")
+
+
+def is_single_email(raw: str) -> bool:
+    """True if `raw` (already stripped) is exactly one plausible email address."""
+    return bool(_EMAIL_PATTERN.fullmatch(raw))
 
 
 def parse_emails(raw: str) -> frozenset[str]:

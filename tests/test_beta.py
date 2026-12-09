@@ -22,7 +22,9 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import app_mode
+import privacy_notice
 import ui_service as svc
+import usage_limits
 from schemas import CoverLetterPreferences, GenerationPreferences
 from tests.fake_limit_store import FakeLimitStore
 from tests.pdf_fixtures import make_pdf
@@ -50,21 +52,39 @@ STRANGER = app_mode.Viewer("someone.else@example.com", email_verified=True)
 # Placeholders only: the ledger is the in-memory FakeLimitStore, so no database is contacted.
 PLACEHOLDER_DATABASE_URL = "postgresql://placeholder.invalid/not-used"
 PLACEHOLDER_HASH_KEY = "test-only-hash-key-0123456789abcdef"
+PRIVACY_CONTACT = "privacy@example.com"   # fictional operator contact (published in the notice)
+
+
+def user_hash(email: str) -> str:
+    return usage_limits.pseudonymise(email, PLACEHOLDER_HASH_KEY.encode())
 
 
 @pytest.fixture
 def limit_store(monkeypatch: pytest.MonkeyPatch) -> FakeLimitStore:
+    """One in-memory store for both the spending ledger and the consent log (one database)."""
     store = FakeLimitStore()
     monkeypatch.setattr(svc, "limit_store", lambda: store)
+    monkeypatch.setattr(svc, "consent_store", lambda: store)
     return store
 
 
 @pytest.fixture
-def beta(monkeypatch: pytest.MonkeyPatch, limit_store: FakeLimitStore) -> None:
+def beta_no_consent(monkeypatch: pytest.MonkeyPatch, limit_store: FakeLimitStore) -> FakeLimitStore:
+    """A configured beta in which nobody has agreed to the privacy notice yet (Phase 11 step 3)."""
     monkeypatch.setenv("RESUMEAI_MODE", "beta")
     monkeypatch.setenv("RESUMEAI_BETA_EMAILS", f"{INVITED}, {OTHER_INVITEE}")
     monkeypatch.setenv("RESUMEAI_DATABASE_URL", PLACEHOLDER_DATABASE_URL)
     monkeypatch.setenv("RESUMEAI_USER_HASH_KEY", PLACEHOLDER_HASH_KEY)
+    monkeypatch.setenv("RESUMEAI_PRIVACY_CONTACT", PRIVACY_CONTACT)
+    return limit_store
+
+
+@pytest.fixture
+def beta(beta_no_consent: FakeLimitStore) -> None:
+    """A configured beta whose invitees have already agreed to the current privacy notice."""
+    for email in (INVITED, OTHER_INVITEE):
+        beta_no_consent.record_consent(user_hash(email), privacy_notice.NOTICE_VERSION)
+    beta_no_consent.consent_calls.clear()
 
 
 def beta_app(user: dict[str, Any] | None = None, *, auth: bool = True) -> AppTest:

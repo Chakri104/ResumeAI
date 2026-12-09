@@ -24,7 +24,8 @@ and work one phase at a time. Stop for approval between phases.
 | `ui_style.py` | `inject_styles(active_view)`: static CSS scoped to `.st-key-rai-*` / `.st-key-view-*` containers (header bar, white workspace, pastel cards, paper previews), `light-dark()` colours, reduced motion. Inactive views are hidden with CSS, never skipped, so widgets keep their state. Never contains user text. |
 | `app_mode.py` | Phase 10/11: `load_mode_config()` -> `ModeConfig` from env only (`RESUMEAI_MODE` demo/live/beta, `RESUMEAI_SESSION_BUDGET_USD`, `RESUMEAI_PDF_ISOLATION`, `RESUMEAI_BETA_EMAILS`); `Viewer`, `effective_config()`, `is_invited()`. Fails safe to demo. |
 | `cost_estimates.py` | Pre-request cost estimates (`estimate_input_tokens`, `estimate`, `CONFIGS`) shared by the app's spending limit and `evaluations/costs.py`. |
-| `usage_limits.py` | Phase 11 step 2: `pseudonymise` (HMAC-SHA256), `Limits`, `Reservation`, `LimitExceeded`, `StoreUnavailable`, `PostgresLimitStore` (`ensure_schema`, `reserve`, `settle`) on `<schema>.usage_ledger` (psycopg 3). No Streamlit/Anthropic. `scripts/init_usage_db.py` creates the table (`--yes`). |
+| `usage_limits.py` | Phase 11 step 2: `pseudonymise` (HMAC-SHA256), `Limits`, `Reservation`, `LimitExceeded`, `StoreUnavailable`, `PostgresLimitStore` (`ensure_schema`, `reserve`, `settle`, `purge`, `has_consent`, `record_consent`, `withdraw_consent`, `delete_user_data`) on `<schema>.usage_ledger` and `<schema>.consent_log` (psycopg 3). No Streamlit/Anthropic. `scripts/init_usage_db.py` creates the tables (`--yes`); `scripts/delete_user_data.py EMAIL --yes` handles emailed deletion requests. |
+| `privacy_notice.py` | Phase 11 step 3: `NOTICE_VERSION`, `notice_markdown(contact, data_region, *, daily_limit_usd, monthly_limit_usd)`, `summary_sentence()`. Pure Python; local Markdown escape (no `ui_service` import). The single source of the beta notice text. |
 | `pdf_worker.py` | `extract_pdf_isolated()`: runs `extract_pdf_text` in a child process (`python -I`), timeout, rlimits, stripped env (no API key). Not a sandbox. |
 | `ui_service.py` | Frontend service layer (no Streamlit import): `run_live_analysis`, `extract_resume_pdf`, `load_demo_run`, `friendly_error`, `fingerprint`, `escape_markdown`, `PDF_LIMITS`. |
 | `document_parser.py` | Local PDF extraction (PyMuPDF), no Streamlit/Anthropic: `validate_pdf_bytes`, `open_pdf`, `extract_page_text`, `normalize_text`, `extract_pdf_text` -> `ExtractionResult(info: DocumentInfo, text)` or `DocumentError(kind, message)`. |
@@ -65,7 +66,7 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
 8. PDF export (reportlab) and cover letter generation  <- complete
 9. Testing and evaluation  <- complete (framework; live results pending)
 10. Production readiness, security hardening, GitHub preparation  <- complete (public demo deployed)
-11. Invite-only beta for real users  <- in progress (steps 1-2 of 5: sign-in + invite list, persistent limits)
+11. Invite-only beta for real users  <- in progress (steps 1-3 of 5: sign-in + invite list, persistent limits, privacy notice + consent + deletion)
 
 ## Model decision: Claude Sonnet 5.5 only
 
@@ -347,10 +348,33 @@ Import direction (no cycles): `scoring` <- `schemas` <- `evidence` <- `matcher`;
   The monthly-limit message never shows amounts (the pool total is other users' usage).
   Private live mode and demo never touch the store. The Account popover shows the configured limits
   from `ModeConfig` (no database query on render).
+- Privacy (step 3, `privacy_notice.py`, `docs/PRIVACY.md`): `RESUMEAI_PRIVACY_CONTACT` is required in beta
+  (missing/invalid -> problem; it is published, so it lives in `ModeConfig.privacy_contact`);
+  `RESUMEAI_DATA_REGION` optional (`^[A-Za-z0-9 ().,-]{1,60}$`). Notice facts must stay accurate to the code;
+  any material change bumps `NOTICE_VERSION` (everyone re-consents). Never add claims the code does not back.
+- Consent: `svc.consent_blocker(viewer)` (invited beta only) runs in every `run_live_*` AFTER `live_blocker`
+  and BEFORE `_reserve_beta_spend`, and in `extract_resume_pdf` before parsing. No consent -> "Consent needed";
+  any store error -> "Privacy checks unavailable" (fail closed: nothing sent, reserved or recorded).
+  `svc.consent_store()` (same DB as `limit_store()`, separate factory). The UI checks `has_consent` once per
+  session (cached in `st.session_state.beta_consent`, keyed by viewer + version), shows the `rai-consent`
+  panel and disables paid controls and PDF upload until consent. Keep UI and service checks both.
+- `record_consent` / `withdraw_consent` / `delete_my_data` (invited only, log exception type only).
+  `delete_user_data` = ONE transaction under the advisory lock: delete consent rows, set ledger `user_hash`
+  to `ANONYMISED_HASH` ("0"*64; never a valid user) so the global monthly total is unchanged. The app then
+  clears session content (`_clear_session_content`, same as New session; usage kept) and `st.logout()`.
+  Sign out also clears session content first.
+- Retention: `reserve` purges ledger rows with `usage_month < retention_cutoff(now)` (current month + 2
+  before it) in its own transaction; `purge()` is public and `scripts/init_usage_db.py --purge --yes` runs it
+  (monthly, since an idle beta never reserves). Consent rows are kept until deletion or the end of the beta.
+  `delete_user_data` returns (consent rows, ledger rows); the script exits 3 on (0, 0) and never claims
+  success then. A paid run refused with "Consent needed" drops the cached `beta_consent` status.
+- Footer `beta_privacy` expander (beta only, everyone). Demo and private live show no beta privacy UI and
+  never call the consent store.
 - The ledger stores only the HMAC pseudonym, UTC day/month and amounts. Never emails, document text,
   prompts or model output. Tests use `tests/fake_limit_store.py`; Postgres tests run only with
   `RESUMEAI_TEST_DATABASE_URL` (throwaway DB, unique schema per test); `conftest.py` removes
-  `RESUMEAI_DATABASE_URL`.
+  `RESUMEAI_DATABASE_URL`, `RESUMEAI_PRIVACY_CONTACT` and `RESUMEAI_DATA_REGION`. The `beta` fixture
+  (tests/test_beta.py) is a CONSENTED beta; `beta_no_consent` has no consent rows.
 
 ## Cost control (budget: $5)
 

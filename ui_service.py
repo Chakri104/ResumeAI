@@ -31,6 +31,12 @@ all users per UTC month) before anything is sent, and settles the actual cost af
 the ledger cannot be reached the operation is refused (fail closed). Private live mode and the
 public demo never touch the ledger.
 
+Beta privacy consent (Phase 11 step 3): an invited viewer must have a stored, non-withdrawn
+consent to the current privacy notice (privacy_notice.NOTICE_VERSION). consent_blocker() is
+checked in every run_live_* after live_blocker and BEFORE the spend reservation, and in
+extract_resume_pdf before parsing; a missing consent or an unreachable store refuses (nothing
+sent, nothing reserved, no usage). record_consent / withdraw_consent / delete_my_data change it.
+
 Privacy and isolation
 ---------------------
 Nothing here keeps module-level state. Each analysis gets its own UsageTracker, so the
@@ -52,6 +58,7 @@ from typing import Protocol
 from dataclasses import asdict
 
 import app_mode
+import privacy_notice
 import usage_limits
 from cost_estimates import Estimate, estimate, estimate_input_tokens, estimate_part_input_tokens, part_worst_usd
 from pdf_worker import extract_pdf_isolated
@@ -314,6 +321,9 @@ def extract_resume_pdf(data: bytes, filename: str | None,
             _DOCUMENT_ERROR_TITLES["disabled"],
             "PDF upload is switched off in the public demo, because parsing untrusted files on a "
             "shared server is a security risk. Paste text instead.", "warning"))
+    refused = consent_blocker(viewer)   # beta only: no parsing without a stored consent
+    if refused:
+        return DocumentOutcome(result=None, error=refused)
     try:
         return DocumentOutcome(result=_parse_pdf(data, filename, mode.pdf_isolation), error=None)
     except DocumentError as exc:
@@ -488,6 +498,114 @@ def _reserve_beta_spend(worst_usd: float, viewer: app_mode.Viewer) -> tuple[_Bet
     return _BetaHold(store, reservation), None
 
 
+# ---------------------------------------------------------------------------
+# Beta privacy consent and data deletion (Phase 11 step 3)
+# ---------------------------------------------------------------------------
+def consent_store() -> usage_limits.PostgresLimitStore:
+    """The beta consent log (same database as the ledger), built at use time (tests replace this)."""
+    return usage_limits.PostgresLimitStore(app_mode.database_url())
+
+
+class _ConsentStore(Protocol):
+    """What the beta needs from a consent store (PostgresLimitStore or a test fake)."""
+    def has_consent(self, user_hash: str, version: str) -> bool: ...
+    def record_consent(self, user_hash: str, version: str) -> None: ...
+    def withdraw_consent(self, user_hash: str) -> None: ...
+    def delete_user_data(self, user_hash: str) -> None: ...
+
+
+CONSENT_NEEDED_TITLE = "Consent needed"
+PRIVACY_DOWN_TITLE = "Privacy checks unavailable"
+_CONSENT_NEEDED = UserError(
+    CONSENT_NEEDED_TITLE,
+    "Please read the privacy notice and agree to it before using live AI or PDF upload. "
+    "Nothing was sent to Anthropic.", "warning")
+_PRIVACY_DOWN = UserError(
+    PRIVACY_DOWN_TITLE,
+    "Your privacy consent could not be checked or changed right now, so nothing was sent to Anthropic "
+    "and nothing was changed. Please try again later.")
+_NOT_INVITED = UserError(
+    "Not available", "Privacy settings are only for signed-in, invited beta users.", "warning")
+
+
+def _invited_beta_hash(viewer: app_mode.Viewer) -> tuple[bool, str | None]:
+    """(is an invited beta viewer, pseudonym). The pseudonym is None if it cannot be computed."""
+    mode = mode_config(viewer)
+    if not mode.is_beta or not mode.invited or viewer.email is None:
+        return False, None
+    try:
+        return True, usage_limits.pseudonymise(viewer.email, app_mode.user_hash_key())
+    except Exception as exc:  # noqa: BLE001 - e.g. no key: fail closed
+        logger.warning("Pseudonym unavailable (%s).", type(exc).__name__)
+        return True, None
+
+
+def consent_blocker(viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> UserError | None:
+    """Why an invited beta viewer may not use live features yet, or None.
+
+    Only invited beta viewers are checked (everyone else: None; they are refused elsewhere).
+    No stored consent for the current notice -> "Consent needed"; any store error ->
+    "Privacy checks unavailable" (fail closed).
+    """
+    invited, user = _invited_beta_hash(viewer)
+    if not invited:
+        return None
+    if user is None:
+        return _PRIVACY_DOWN
+    try:
+        granted = consent_store().has_consent(user, privacy_notice.NOTICE_VERSION)
+    except Exception as exc:  # noqa: BLE001 - fail closed on anything unexpected
+        logger.warning("Consent check failed (%s); nothing was sent.", type(exc).__name__)
+        return _PRIVACY_DOWN
+    return None if granted is True else _CONSENT_NEEDED
+
+
+def _change_consent(viewer: app_mode.Viewer, action: str) -> UserError | None:
+    invited, user = _invited_beta_hash(viewer)
+    if not invited:
+        return _NOT_INVITED
+    if user is None:
+        return _PRIVACY_DOWN
+    try:
+        store = consent_store()
+        if action == "record":
+            store.record_consent(user, privacy_notice.NOTICE_VERSION)
+        elif action == "withdraw":
+            store.withdraw_consent(user)
+        else:
+            store.delete_user_data(user)
+    except Exception as exc:  # noqa: BLE001 - fail closed, log the type only
+        logger.warning("Privacy action '%s' failed (%s).", action, type(exc).__name__)
+        return _PRIVACY_DOWN
+    logger.info("Privacy action '%s' completed.", action)
+    return None
+
+
+def record_consent(viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> UserError | None:
+    """Store this invited viewer's consent to the current notice. None on success."""
+    return _change_consent(viewer, "record")
+
+
+def withdraw_consent(viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> UserError | None:
+    """Withdraw this invited viewer's consent: live features stop until they agree again."""
+    return _change_consent(viewer, "withdraw")
+
+
+def delete_my_data(viewer: app_mode.Viewer = app_mode.ANONYMOUS) -> UserError | None:
+    """Delete the consent rows and unlink the ledger rows of this invited viewer (one transaction).
+
+    The caller clears the session's content and signs the viewer out afterwards.
+    """
+    return _change_consent(viewer, "delete")
+
+
+def privacy_notice_markdown(mode: app_mode.ModeConfig) -> str:
+    """The beta privacy notice with this deployment's contact, region and limits."""
+    return privacy_notice.notice_markdown(
+        mode.privacy_contact, mode.data_region,
+        daily_limit_usd=mode.user_daily_limit_usd, monthly_limit_usd=mode.global_monthly_limit_usd)
+
+
 def _no_response_failure(exc: BaseException | None) -> bool:
     """True if a request failed WITHOUT a response (timeout / connection error after the SDK's
     retries). Such a request may still have been billed, but no usage record exists for it."""
@@ -535,7 +653,7 @@ def run_live_analysis(resume_text: str, job_text: str, settings: Settings | None
     `spent_usd` is everything this session has already used, failed attempts included.
     """
     worst = estimate_analysis(resume_text, job_text, settings).worst_usd
-    blocked = live_blocker(worst, spent_usd, viewer)
+    blocked = live_blocker(worst, spent_usd, viewer) or consent_blocker(viewer)
     if blocked:
         return AnalysisOutcome(run=None, error=blocked)
     hold, refused = _reserve_beta_spend(worst, viewer)   # beta only; nothing sent if refused
@@ -688,7 +806,7 @@ def run_live_generation(
     if blocker or analysis_run is None:
         return GenerationOutcome(run=None, error=UserError("Cannot generate yet", blocker or "", "warning"))
     worst_total = estimate_generation(resume_text, job_text, analysis_run, settings).worst_usd
-    blocked = live_blocker(worst_total, spent_usd, viewer)
+    blocked = live_blocker(worst_total, spent_usd, viewer) or consent_blocker(viewer)
     if blocked:
         return GenerationOutcome(run=None, error=blocked)
     hold, refused = _reserve_beta_spend(worst_total, viewer)   # once, for both requests
@@ -1020,7 +1138,7 @@ def run_live_cover_letter(
     tailored = tailored_resume_text(generation_run, resume_sections, style)
     worst = estimate_cover_letter(resume_text, job_text, analysis_run, tailored, preferences.user_context,
                                   settings).worst_usd
-    blocked = live_blocker(worst, spent_usd, viewer)
+    blocked = live_blocker(worst, spent_usd, viewer) or consent_blocker(viewer)
     if blocked:
         return CoverLetterOutcome(None, blocked)
     hold, refused = _reserve_beta_spend(worst, viewer)

@@ -37,6 +37,7 @@ from tests.test_beta import (  # noqa: F401 - fixtures
     RESUME,
     SETTINGS,
     beta,
+    beta_no_consent,
     beta_app,
     limit_store,
     signed_in,

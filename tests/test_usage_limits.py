@@ -298,3 +298,238 @@ def test_store_errors_carry_no_driver_message() -> None:
     assert error.__context__ is None and error.__suppress_context__
     chain = f"{error} {error.__cause__!r} {error.__cause__.__context__!r}"
     assert "secret" not in chain and "127.0.0.1" not in chain
+
+
+# --- Phase 11 step 3: consent log, data deletion, retention ---------------------------------------
+CONSENT_COLUMNS = {"id", "user_hash", "notice_version", "granted_at", "withdrawn_at"}
+VERSION = "2026-12-08"
+
+
+def _consent_rows(store: PostgresLimitStore) -> list[dict[str, object]]:
+    import psycopg
+    from psycopg import sql
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(TEST_DSN, row_factory=dict_row) as conn:
+        return conn.execute(sql.SQL("SELECT * FROM {}.consent_log ORDER BY id").format(
+            sql.Identifier(store._schema))).fetchall()
+
+
+def test_privacy_methods_on_an_unreachable_database_are_store_unavailable() -> None:
+    store = PostgresLimitStore("postgresql://someone:s3cret-password@127.0.0.1:1/nothing", connect_timeout=1)
+    for action in (lambda: store.has_consent(_user(), VERSION), lambda: store.record_consent(_user(), VERSION),
+                   lambda: store.withdraw_consent(_user()), lambda: store.delete_user_data(_user()),
+                   store.purge):
+        with pytest.raises(StoreUnavailable) as info:
+            action()
+        chain = f"{info.value} {info.value.__cause__}"
+        assert info.value.__context__ is None
+        assert "s3cret" not in chain and "someone" not in chain and "127.0.0.1" not in chain
+
+
+def test_retention_cutoff_keeps_about_three_months() -> None:
+    assert usage_limits.retention_cutoff(NOON).isoformat() == "2026-10-01"
+    assert usage_limits.retention_cutoff(datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)).isoformat() == "2026-11-01"
+    assert usage_limits.retention_cutoff(datetime(2027, 2, 28, tzinfo=timezone.utc)).isoformat() == "2026-12-01"
+
+
+def test_the_anonymised_hash_is_never_a_valid_user() -> None:
+    store = PostgresLimitStore("postgresql://unused.invalid/x")
+    for action in (lambda: store.reserve(usage_limits.ANONYMISED_HASH, 0.1, LIMITS),
+                   lambda: store.record_consent(usage_limits.ANONYMISED_HASH, VERSION),
+                   lambda: store.delete_user_data("short")):
+        with pytest.raises(ValueError):
+            action()
+
+
+@needs_postgres
+def test_consent_lifecycle(store: PostgresLimitStore) -> None:
+    assert not store.has_consent(_user(), VERSION)
+    store.record_consent(_user(), VERSION)
+    store.record_consent(_user(), VERSION)                 # idempotent: one open row
+    assert store.has_consent(_user(), VERSION)
+    assert not store.has_consent(_user(), "2000-01-01")    # another version does not count
+    assert not store.has_consent(_user(1), VERSION)
+    assert len(_consent_rows(store)) == 1
+    store.withdraw_consent(_user())
+    assert not store.has_consent(_user(), VERSION)
+    store.record_consent(_user(), VERSION)                 # consent again: a new row, the old one kept
+    assert store.has_consent(_user(), VERSION)
+    rows = _consent_rows(store)
+    assert len(rows) == 2 and rows[0]["withdrawn_at"] is not None and rows[1]["withdrawn_at"] is None
+    assert rows[0]["granted_at"] is not None
+
+
+@needs_postgres
+def test_delete_removes_consent_and_anonymises_ledger_keeping_global_totals(store: PostgresLimitStore) -> None:
+    limits = Limits(user_daily_usd=1.00, global_monthly_usd=1.00)
+    store.record_consent(_user(), VERSION)
+    store.record_consent(_user(1), VERSION)
+    first = store.reserve(_user(), 0.40, limits, NOON)
+    store.settle(first, 0.30)
+    store.reserve(_user(), 0.20, limits, NOON)             # unsettled: counts at its worst case
+    store.reserve(_user(1), 0.30, limits, NOON)
+    total_before = _total(store)
+
+    store.delete_user_data(_user())
+
+    assert not store.has_consent(_user(), VERSION) and store.has_consent(_user(1), VERSION)
+    assert {r["user_hash"] for r in _consent_rows(store)} == {_user(1)}
+    hashes = [r["user_hash"] for r in _rows(store)]
+    assert hashes == [usage_limits.ANONYMISED_HASH, usage_limits.ANONYMISED_HASH, _user(1)]
+    assert _total(store) == total_before                   # amounts unchanged
+    # The global monthly limit still counts the anonymised amounts (0.30 + 0.20 + 0.30 = 0.80).
+    with pytest.raises(LimitExceeded) as info:
+        store.reserve(_user(2), 0.25, limits, NOON)
+    assert info.value.scope == "global_monthly"
+    # The deleted user's daily allowance starts again (documented trade-off).
+    store.reserve(_user(), 0.20, limits, NOON)
+
+
+@needs_postgres
+def test_delete_is_atomic(store: PostgresLimitStore) -> None:
+    import psycopg
+    from psycopg import sql
+
+    store.record_consent(_user(), VERSION)
+    store.reserve(_user(), 0.10, LIMITS, NOON)
+    with psycopg.connect(TEST_DSN) as conn:   # make the second statement (ledger update) fail
+        conn.execute(sql.SQL("ALTER TABLE {}.usage_ledger RENAME TO usage_ledger_moved").format(
+            sql.Identifier(store._schema)))
+    with pytest.raises(StoreUnavailable):
+        store.delete_user_data(_user())
+    assert store.has_consent(_user(), VERSION)            # the consent delete was rolled back
+    with psycopg.connect(TEST_DSN) as conn:
+        conn.execute(sql.SQL("ALTER TABLE {}.usage_ledger_moved RENAME TO usage_ledger").format(
+            sql.Identifier(store._schema)))
+    assert [r["user_hash"] for r in _rows(store)] == [_user()]
+
+
+@needs_postgres
+def test_reserve_purges_rows_older_than_the_retention_period(store: PostgresLimitStore) -> None:
+    store.reserve(_user(), 0.10, LIMITS, datetime(2026, 9, 30, 23, 59, tzinfo=timezone.utc))   # purged
+    store.reserve(_user(), 0.10, LIMITS, datetime(2026, 10, 1, 0, 0, tzinfo=timezone.utc))     # kept
+    store.reserve(_user(), 0.10, LIMITS, datetime(2026, 11, 15, tzinfo=timezone.utc))          # kept
+    assert len(_rows(store)) == 3                                         # nothing old yet in November
+    store.reserve(_user(), 0.10, LIMITS, NOON)                            # December: cutoff 1 October
+    assert [r["usage_month"].isoformat() for r in _rows(store)] == [      # type: ignore[union-attr]
+        "2026-10-01", "2026-11-01", "2026-12-01"]
+
+
+@needs_postgres
+def test_purge_can_run_on_its_own(store: PostgresLimitStore) -> None:
+    store.reserve(_user(), 0.10, LIMITS, datetime(2026, 8, 1, tzinfo=timezone.utc))
+    store.reserve(_user(), 0.10, LIMITS, datetime(2026, 9, 1, tzinfo=timezone.utc))
+    assert store.purge(datetime(2026, 11, 1, tzinfo=timezone.utc)) == 1
+    assert store.purge(datetime(2026, 11, 1, tzinfo=timezone.utc)) == 0
+    assert len(_rows(store)) == 1
+
+
+@needs_postgres
+def test_ensure_schema_keeps_existing_rows(store: PostgresLimitStore) -> None:
+    store.record_consent(_user(), VERSION)
+    store.reserve(_user(), 0.10, LIMITS, NOON)
+    store.ensure_schema()
+    assert len(_rows(store)) == 1 and store.has_consent(_user(), VERSION)
+
+
+@needs_postgres
+def test_consent_log_holds_only_allowed_columns_and_no_email(store: PostgresLimitStore) -> None:
+    store.record_consent(pseudonymise(EMAIL, KEY), VERSION)
+    store.withdraw_consent(pseudonymise(EMAIL, KEY))
+    rows = _consent_rows(store)
+    assert set(rows[0]) == CONSENT_COLUMNS
+    dump = " ".join(str(v) for row in rows for v in row.values()).casefold()
+    assert "@" not in dump and "invited" not in dump and "example" not in dump
+
+
+# --- scripts/delete_user_data.py -------------------------------------------------------------------
+def test_delete_script_dry_run_connects_to_nothing(monkeypatch: pytest.MonkeyPatch,
+                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts import delete_user_data
+
+    monkeypatch.setattr(delete_user_data.PostgresLimitStore, "delete_user_data",
+                        lambda self, h: pytest.fail("connected"))
+    assert delete_user_data.main([EMAIL]) == 0
+    out = capsys.readouterr()
+    assert "Dry run" in out.out and EMAIL.casefold() not in (out.out + out.err).casefold()
+
+
+def test_delete_script_rejects_bad_input_and_never_prints_secrets(monkeypatch: pytest.MonkeyPatch,
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts import delete_user_data
+
+    monkeypatch.setattr(delete_user_data, "SECRETS_FILE", delete_user_data.PROJECT_ROOT / "no-such-secrets.toml")
+    assert delete_user_data.main(["not-an-email", "--yes"]) == 2
+    for several in (f"{EMAIL} junk", f"{EMAIL},other@example.com", f"{EMAIL} other@example.com"):
+        assert delete_user_data.main([several, "--yes"]) == 2       # exactly one address, never a list
+    assert delete_user_data.main([EMAIL, "--yes"]) == 2               # no database URL
+    monkeypatch.setenv("RESUMEAI_DATABASE_URL", "postgresql://u:s3cret@127.0.0.1:1/x")
+    assert delete_user_data.main([EMAIL, "--yes"]) == 2               # no hash key
+    monkeypatch.setenv("RESUMEAI_USER_HASH_KEY", KEY.decode())
+    assert delete_user_data.main([EMAIL, "--yes"]) == 1               # unreachable
+    output = capsys.readouterr()
+    shown = (output.out + output.err).casefold()
+    for secret in ("s3cret", "127.0.0.1", EMAIL.casefold(), pseudonymise(EMAIL, KEY), KEY.decode().casefold()):
+        assert secret not in shown
+
+
+@needs_postgres
+def test_delete_script_deletes_one_account(store: PostgresLimitStore, monkeypatch: pytest.MonkeyPatch,
+                                           capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts import delete_user_data
+
+    user = pseudonymise(EMAIL, KEY)
+    store.record_consent(user, VERSION)
+    store.reserve(user, 0.10, LIMITS, NOON)
+    monkeypatch.setenv("RESUMEAI_DATABASE_URL", TEST_DSN)
+    monkeypatch.setenv("RESUMEAI_USER_HASH_KEY", KEY.decode())
+    monkeypatch.setattr(delete_user_data, "PostgresLimitStore",
+                        lambda url: PostgresLimitStore(url, schema=store._schema))
+    assert delete_user_data.main(["  invited.user@EXAMPLE.com ", "--yes"]) == 0
+    assert not store.has_consent(user, VERSION)
+    assert [r["user_hash"] for r in _rows(store)] == [usage_limits.ANONYMISED_HASH]
+    out = capsys.readouterr().out
+    assert "1 consent record(s) deleted, 1 ledger row(s) unlinked" in out
+    assert user not in out and "invited" not in out.casefold()
+
+
+@needs_postgres
+def test_delete_script_never_claims_success_when_nothing_matched(
+        store: PostgresLimitStore, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A wrong address or a hash key that differs from the deployed app's must not look like an erasure."""
+    from scripts import delete_user_data
+
+    store.record_consent(pseudonymise(EMAIL, KEY), VERSION)
+    monkeypatch.setenv("RESUMEAI_DATABASE_URL", TEST_DSN)
+    monkeypatch.setenv("RESUMEAI_USER_HASH_KEY", "a-different-key-that-is-long-enough-1234")
+    monkeypatch.setattr(delete_user_data, "PostgresLimitStore",
+                        lambda url: PostgresLimitStore(url, schema=store._schema))
+    assert delete_user_data.main([EMAIL, "--yes"]) == 3
+    out = capsys.readouterr().out
+    assert "No records matched" in out and "Done" not in out
+    assert store.has_consent(pseudonymise(EMAIL, KEY), VERSION)      # nothing was touched
+
+
+@needs_postgres
+def test_delete_user_data_returns_row_counts(store: PostgresLimitStore) -> None:
+    user = pseudonymise(EMAIL, KEY)
+    assert store.delete_user_data(user) == (0, 0)
+    store.record_consent(user, VERSION)
+    store.reserve(user, 0.10, LIMITS, NOON)
+    store.reserve(user, 0.10, LIMITS, NOON)
+    assert store.delete_user_data(user) == (1, 2)
+
+
+@needs_postgres
+def test_init_script_can_purge_old_rows(store: PostgresLimitStore, monkeypatch: pytest.MonkeyPatch,
+                                        capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts import init_usage_db
+
+    store.reserve(_user(), 0.10, LIMITS, datetime(2020, 1, 15, tzinfo=timezone.utc))
+    monkeypatch.setenv("RESUMEAI_DATABASE_URL", TEST_DSN)
+    monkeypatch.setattr(init_usage_db, "PostgresLimitStore",
+                        lambda url: PostgresLimitStore(url, schema=store._schema))
+    assert init_usage_db.main(["--purge", "--yes"]) == 0
+    assert "Purged 1 ledger row(s)" in capsys.readouterr().out
+    assert _rows(store) == []

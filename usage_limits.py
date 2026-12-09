@@ -21,6 +21,16 @@ What is stored (table usage_ledger): an HMAC-SHA256 pseudonym of the email, the 
 month, and amounts. Never the email, document text, prompts or model output. Errors become
 StoreUnavailable with a fixed message: the connection string never appears in messages or logs.
 
+Privacy (Phase 11 step 3)
+-------------------------
+* consent_log: the same pseudonym, the privacy-notice version, when consent was granted and
+  (if so) withdrawn. has_consent / record_consent / withdraw_consent.
+* delete_user_data(): in ONE transaction, deletes the user's consent rows and replaces the
+  pseudonym on their ledger rows with ANONYMISED_HASH, so the amounts still count toward the
+  global monthly limit but can no longer be linked to the user. (This also frees that user's
+  remaining daily allowance; the global monthly limit still applies.)
+* Retention: reserve() deletes ledger rows older than RETENTION_MONTHS whole months (purge()).
+
 No Streamlit, no Anthropic. psycopg 3, parameterised queries, one connection per operation.
 """
 
@@ -31,13 +41,17 @@ import hmac
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Literal
+from typing import Callable, Literal, TypeVar
 
 import psycopg
 from psycopg import sql
 
 LimitScope = Literal["user_daily", "global_monthly"]
+T = TypeVar("T")
 TABLE = "usage_ledger"
+CONSENT_TABLE = "consent_log"
+ANONYMISED_HASH = "0" * 64     # replaces a deleted user's pseudonym on their ledger rows
+RETENTION_MONTHS = 2           # keep the current month plus the two before it (about 3 months)
 # Arbitrary fixed key for pg_advisory_xact_lock: every reservation takes the same lock.
 ADVISORY_LOCK_KEY = 7_350_211_904
 LOCK_TIMEOUT_MS = 5_000        # waiting for another reservation's lock
@@ -81,6 +95,18 @@ class StoreUnavailable(Exception):
         super().__init__(message)
 
 
+def retention_cutoff(now: datetime) -> date:
+    """First day of the month RETENTION_MONTHS before `now`'s UTC month; older rows are purged."""
+    day = now.astimezone(timezone.utc).date()
+    months = day.year * 12 + (day.month - 1) - RETENTION_MONTHS
+    return date(months // 12, months % 12 + 1, 1)
+
+
+def _check_hash(user_hash: str) -> None:
+    if len(user_hash) != 64 or user_hash == ANONYMISED_HASH:
+        raise ValueError("user_hash must be a 64-character pseudonym.")
+
+
 def _money(value: float) -> Decimal:
     """Amounts as numeric(12,6) values (never binary floats in SQL arithmetic)."""
     return Decimal(str(round(float(value), 6)))
@@ -119,8 +145,11 @@ class PostgresLimitStore:
     def _table(self) -> sql.Composed:
         return sql.SQL("{}.{}").format(sql.Identifier(self._schema), sql.Identifier(TABLE))
 
+    def _consent_table(self) -> sql.Composed:
+        return sql.SQL("{}.{}").format(sql.Identifier(self._schema), sql.Identifier(CONSENT_TABLE))
+
     def ensure_schema(self) -> None:
-        """Create the schema, table and indexes if missing (idempotent)."""
+        """Create the schema, tables and indexes if missing (idempotent; existing tables untouched)."""
         table = self._table()
         statements = [
             sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(self._schema)),
@@ -138,6 +167,15 @@ class PostgresLimitStore:
                 sql.Identifier(f"{TABLE}_user_day_idx"), table),
             sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} (usage_month)").format(
                 sql.Identifier(f"{TABLE}_month_idx"), table),
+            sql.SQL(
+                "CREATE TABLE IF NOT EXISTS {} ("
+                " id bigserial PRIMARY KEY,"
+                " user_hash char(64) NOT NULL,"
+                " notice_version text NOT NULL,"
+                " granted_at timestamptz NOT NULL DEFAULT now(),"
+                " withdrawn_at timestamptz NULL)").format(self._consent_table()),
+            sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} (user_hash)").format(
+                sql.Identifier(f"{CONSENT_TABLE}_user_idx"), self._consent_table()),
         ]
         cause: StoreUnavailable | None = None
         try:
@@ -155,8 +193,7 @@ class PostgresLimitStore:
     def reserve(self, user_hash: str, worst_usd: float, limits: Limits,
                 now: datetime | None = None) -> Reservation:
         """Atomically check both limits and reserve `worst_usd`, or raise LimitExceeded."""
-        if len(user_hash) != 64:
-            raise ValueError("user_hash must be a 64-character pseudonym.")
+        _check_hash(user_hash)
         if not worst_usd >= 0:
             raise ValueError("worst_usd must be zero or more.")
         moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -169,6 +206,7 @@ class PostgresLimitStore:
             with self._connect() as conn:   # one transaction: commit on success, rollback on raise
                 self._bounded(conn)
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (ADVISORY_LOCK_KEY,))
+                self._purge(conn, moment)   # retention: cheap (indexed), same transaction
                 user_used = _sum(conn, sql.SQL(
                     "SELECT COALESCE(sum(COALESCE(actual_usd, reserved_usd)), 0) FROM {} "
                     "WHERE user_hash = %s AND usage_day = %s").format(table), (user_hash, day))
@@ -207,6 +245,81 @@ class PostgresLimitStore:
             cause = _without_details(exc)   # raised below, outside the except block
         if cause is not None:   # no __context__: the driver message never travels
             raise StoreUnavailable() from cause
+
+    # --- Retention --------------------------------------------------------------------------
+    def _purge(self, conn: psycopg.Connection, now: datetime) -> int:
+        cursor = conn.execute(sql.SQL("DELETE FROM {} WHERE usage_month < %s").format(self._table()),
+                              (retention_cutoff(now),))
+        return max(cursor.rowcount, 0)
+
+    def purge(self, now: datetime | None = None) -> int:
+        """Delete ledger rows older than the retention period. Returns how many were deleted."""
+        moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        return int(self._transaction(lambda conn: self._purge(conn, moment), lock=True))
+
+    # --- Consent (Phase 11 step 3) -------------------------------------------------------------
+    def has_consent(self, user_hash: str, version: str) -> bool:
+        """True if a non-withdrawn consent for `version` exists for this pseudonym."""
+        _check_hash(user_hash)
+        query = sql.SQL("SELECT 1 FROM {} WHERE user_hash = %s AND notice_version = %s "
+                        "AND withdrawn_at IS NULL LIMIT 1").format(self._consent_table())
+        return bool(self._transaction(
+            lambda conn: conn.execute(query, (user_hash, version)).fetchone() is not None, lock=False))
+
+    def record_consent(self, user_hash: str, version: str) -> None:
+        """Record consent to `version` (idempotent: an open consent for it is not duplicated)."""
+        _check_hash(user_hash)
+        if not version:
+            raise ValueError("A notice version is required.")
+        table = self._consent_table()
+
+        def work(conn: psycopg.Connection) -> None:
+            conn.execute(sql.SQL(
+                "INSERT INTO {} (user_hash, notice_version) SELECT %s, %s WHERE NOT EXISTS "
+                "(SELECT 1 FROM {} WHERE user_hash = %s AND notice_version = %s AND withdrawn_at IS NULL)"
+            ).format(table, table), (user_hash, version, user_hash, version))
+        self._transaction(work, lock=True)
+
+    def withdraw_consent(self, user_hash: str) -> None:
+        """Mark every open consent of this pseudonym as withdrawn now (rows are kept as a record)."""
+        _check_hash(user_hash)
+        query = sql.SQL("UPDATE {} SET withdrawn_at = now() WHERE user_hash = %s AND withdrawn_at IS NULL"
+                        ).format(self._consent_table())
+
+        def work(conn: psycopg.Connection) -> None:
+            conn.execute(query, (user_hash,))
+        self._transaction(work, lock=True)
+
+    def delete_user_data(self, user_hash: str) -> tuple[int, int]:
+        """In ONE transaction: delete the consent rows, unlink the ledger rows (amounts are kept).
+
+        Returns (consent rows deleted, ledger rows unlinked); (0, 0) means nothing matched.
+        """
+        _check_hash(user_hash)
+
+        def work(conn: psycopg.Connection) -> tuple[int, int]:
+            consents = conn.execute(sql.SQL("DELETE FROM {} WHERE user_hash = %s").format(
+                self._consent_table()), (user_hash,)).rowcount
+            ledger = conn.execute(sql.SQL("UPDATE {} SET user_hash = %s WHERE user_hash = %s").format(
+                self._table()), (ANONYMISED_HASH, user_hash)).rowcount
+            return max(consents, 0), max(ledger, 0)
+        return self._transaction(work, lock=True)
+
+    def _transaction(self, work: Callable[[psycopg.Connection], T], *, lock: bool) -> T:
+        """Run `work(conn)` in one bounded READ COMMITTED transaction; any failure -> StoreUnavailable."""
+        cause: StoreUnavailable | None = None
+        result: T
+        try:
+            with self._connect() as conn:   # commit on success, rollback on raise
+                self._bounded(conn)
+                if lock:   # the same lock as reserve(): writes are serialised with reservations
+                    conn.execute("SELECT pg_advisory_xact_lock(%s)", (ADVISORY_LOCK_KEY,))
+                result = work(conn)
+        except (psycopg.Error, OSError) as exc:
+            cause = _without_details(exc)   # raised below, outside the except block
+        if cause is not None:   # no __context__: the driver message never travels
+            raise StoreUnavailable() from cause
+        return result
 
 
 def _sum(conn: psycopg.Connection, query: sql.Composed, params: tuple[object, ...]) -> Decimal:

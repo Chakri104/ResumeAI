@@ -55,6 +55,14 @@ if this file had a bug. RESUMEAI_MODE=live (private, local use) restores everyth
 a per-session spending limit checked before each paid request. No widget, URL parameter
 or other browser input can change the mode.
 
+Invite-only beta privacy (Phase 11 step 3)
+------------------------------------------
+In a beta, an invited viewer must agree to the privacy notice (privacy_notice.py) before live
+AI or PDF upload: a consent panel sits above the workspace and the paid controls are disabled
+until then. The stored consent is checked once per session and cached in `beta_consent`;
+ui_service re-checks it before every paid request anyway. The Account menu can withdraw
+consent or delete the user's data (which also clears this session and signs out).
+
 Layout (premium UI redesign)
 ----------------------------
 The sidebar is a deterministic workflow assistant (ui_assistant.py: explanations built from
@@ -76,6 +84,7 @@ import pandas as pd
 import streamlit as st
 
 import app_mode
+import privacy_notice
 import ui_assistant
 import ui_service as svc
 import ui_style
@@ -154,6 +163,8 @@ st.session_state.setdefault("letter_export_error", None)
 # Premium UI: workspace view and the assistant's activity (UI state only, never documents)
 st.session_state.setdefault("view", "dashboard")
 st.session_state.setdefault("assistant_log", [])          # [{"action": label, "reply": markdown}]
+# Phase 11 step 3 (beta): {"viewer": marker, "version": notice version or None, "status": ...}
+st.session_state.setdefault("beta_privacy_error", None)   # svc.UserError | None from a privacy action
 
 
 # --- Callbacks (run before the rerun) ------------------------------------------
@@ -307,8 +318,11 @@ def show_demo() -> None:
     st.session_state.letter_context = letter.preferences.user_context or ""
 
 
-def reset_session() -> None:
-    """Clear documents, uploads and results. Usage totals stay: that money was already spent."""
+def _clear_session_content() -> None:
+    """Clear documents, uploads, results, notes, edits, approvals, exports and assistant replies.
+
+    Shared by New session, Sign out and Delete my data. Usage totals stay (already spent).
+    """
     clear_inputs()
     st.session_state.resume_source = PASTE
     st.session_state.analysis_run = None
@@ -320,6 +334,11 @@ def reset_session() -> None:
     st.session_state.letter_manager = ""
     st.session_state.letter_context = ""
     st.session_state.assistant_log = []
+
+
+def reset_session() -> None:
+    """Clear documents, uploads and results. Usage totals stay: that money was already spent."""
+    _clear_session_content()
     st.session_state.view = "job-match"  # where the reset notice and the empty inputs are
     st.session_state.notice = (
         "Session reset: your documents, uploaded PDF, results, generated resume, cover letter, "
@@ -378,6 +397,7 @@ def execute_pending_analysis(settings: svc.Settings | None) -> None:
                 st.session_state.analysis_run = outcome.run
             else:
                 st.session_state.last_error = outcome.error
+                _forget_consent_if_refused(outcome.error)
                 st.session_state.failed_usage = outcome.usage
     finally:
         st.session_state.pending = False
@@ -428,6 +448,7 @@ def execute_pending_generation(settings: svc.Settings | None) -> None:
                 _set_generation(outcome.run)
             else:
                 st.session_state.gen_error = outcome.error
+                _forget_consent_if_refused(outcome.error)
                 st.session_state.gen_failed_usage = outcome.usage
     finally:
         st.session_state.gen_pending = False
@@ -564,6 +585,7 @@ def execute_pending_cover_letter(settings: svc.Settings | None) -> None:
                     _set_letter(outcome.run)
                 else:
                     st.session_state.letter_error = outcome.error
+                    _forget_consent_if_refused(outcome.error)
                     st.session_state.letter_failed_usage = outcome.usage
     finally:
         st.session_state.letter_pending = False
@@ -876,6 +898,11 @@ def render_assistant(ctx: ui_assistant.AssistantContext, settings: svc.Settings 
             st.caption("Hand-written sample results only. No AI requests, no cost, no PDF uploads.")
             if MODE.problems:
                 render_bullets(list(MODE.problems))
+        elif CONSENT in CONSENT_BLOCKED:
+            st.badge("Beta: privacy consent needed" if CONSENT == "needed" else "Beta: privacy checks unavailable",
+                     icon=":material/shield:", color="orange")
+            render_bullets(problems)
+            st.caption("The offline demo still works without it.")
         elif problems:
             st.badge("Private live mode: not configured", icon=":material/warning:", color="orange")
             render_bullets(problems)
@@ -955,6 +982,151 @@ def _sign_in() -> None:
     st.login(SIGN_IN_PROVIDER)
 
 
+def sign_out() -> None:
+    """Clear this session's documents and results, then sign out (Streamlit starts a new session)."""
+    _clear_session_content()
+    st.session_state.pop("beta_consent", None)
+    st.logout()
+
+
+# --- Invite-only beta: privacy notice, consent and data deletion (Phase 11 step 3) -----------
+CONSENT_BLOCKED = ("needed", "unavailable")
+CONSENT_CHECKBOX_LABEL = (
+    "I have read the privacy notice and agree that the text I submit is processed as described, "
+    "including by Anthropic in the USA")
+
+
+def _consent_marker(viewer: app_mode.Viewer) -> str:
+    """Ties the cached consent to this viewer and notice version (a hash; session memory only)."""
+    return svc.fingerprint((viewer.email or "").casefold(), privacy_notice.NOTICE_VERSION)
+
+
+def _cache_consent(viewer: app_mode.Viewer, status: str) -> None:
+    st.session_state.beta_consent = {
+        "viewer": _consent_marker(viewer), "status": status,
+        "version": privacy_notice.NOTICE_VERSION if status == "granted" else None,
+    }
+
+
+def consent_status() -> str:
+    """"not_needed" | "granted" | "needed" | "unavailable" for this session.
+
+    Only an invited, fully configured beta viewer is checked, and only once per session (cached in
+    `beta_consent`), so a rerun never queries the database. The service layer re-checks before
+    every paid request regardless.
+    """
+    if not (MODE.invited and settings is not None and not problems):
+        return "not_needed"
+    cached = st.session_state.get("beta_consent")
+    if isinstance(cached, dict) and cached.get("viewer") == _consent_marker(VIEWER):
+        return str(cached["status"])
+    blocked = svc.consent_blocker(VIEWER)
+    status = ("granted" if blocked is None else
+              "needed" if blocked.title == svc.CONSENT_NEEDED_TITLE else "unavailable")
+    _cache_consent(VIEWER, status)
+    return status
+
+
+def _forget_consent_if_refused(error: object) -> None:
+    """A run refused for missing consent (e.g. withdrawn in another tab): drop the cached "granted"
+    status so the consent panel is shown again on the next run."""
+    if getattr(error, "title", None) == svc.CONSENT_NEEDED_TITLE:
+        st.session_state.pop("beta_consent", None)
+
+
+def agree_consent() -> None:
+    if _busy() or not st.session_state.get("beta_consent_check"):
+        return
+    viewer = current_viewer()
+    error = svc.record_consent(viewer)
+    st.session_state.beta_privacy_error = error
+    if error is None:
+        _cache_consent(viewer, "granted")
+        st.session_state.pop("beta_consent_check", None)
+        st.session_state.notice = "Thank you: your consent was recorded. Live AI and PDF upload are on."
+
+
+def retry_consent_check() -> None:
+    st.session_state.pop("beta_consent", None)
+    st.session_state.beta_privacy_error = None
+
+
+def withdraw_consent() -> None:
+    if _busy():
+        return
+    viewer = current_viewer()
+    error = svc.withdraw_consent(viewer)
+    st.session_state.beta_privacy_error = error
+    if error is None:
+        _cache_consent(viewer, "needed")
+        st.session_state.notice = ("Consent withdrawn: live AI and PDF upload are off until you agree "
+                                   "again. Use Delete my data to remove your records as well.")
+
+
+def delete_my_data() -> None:
+    """Delete the stored records, then clear this session and sign out. On failure change nothing."""
+    if _busy() or not st.session_state.get("beta_delete_confirm"):
+        return
+    error = svc.delete_my_data(current_viewer())
+    if error is not None:
+        st.session_state.beta_privacy_error = error
+        return
+    _clear_session_content()
+    for key in ("beta_consent", "beta_consent_check", "beta_delete_confirm"):
+        st.session_state.pop(key, None)
+    st.session_state.beta_privacy_error = None
+    st.logout()
+
+
+def privacy_markdown() -> str:
+    return svc.privacy_notice_markdown(MODE)
+
+
+def render_privacy_error() -> None:
+    error: svc.UserError | None = st.session_state.beta_privacy_error
+    if error is not None:
+        st.error(esc(error.message), title=error.title, icon=":material/error:")
+
+
+def render_consent_panel(pending: bool) -> None:
+    """Above the workspace, for an invited viewer without a consent to the current notice."""
+    if CONSENT not in CONSENT_BLOCKED:
+        return
+    with st.container(border=True, key="rai-consent"):
+        st.subheader("Privacy notice and consent", anchor=False)
+        if CONSENT == "unavailable":
+            st.error("Your privacy consent could not be checked right now, so live AI and PDF upload "
+                     "stay off. Nothing was sent to Anthropic.", title=svc.PRIVACY_DOWN_TITLE,
+                     icon=":material/error:")
+            st.button("Try again", key="beta_consent_retry", icon=":material/refresh:",
+                      on_click=retry_consent_check, disabled=pending)
+            return
+        st.markdown(esc(privacy_notice.summary_sentence()))
+        with st.expander("Read the privacy notice", icon=":material/shield:"):
+            st.markdown(privacy_markdown())
+        render_privacy_error()
+        st.checkbox(CONSENT_CHECKBOX_LABEL, key="beta_consent_check", disabled=pending)
+        st.button("Agree and continue", key="beta_consent_agree", type="primary",
+                  icon=":material/check:", on_click=agree_consent,
+                  disabled=pending or not st.session_state.get("beta_consent_check"))
+        st.caption("You can withdraw your consent or delete your data at any time from the Account menu.")
+
+
+def render_privacy_account(pending: bool) -> None:
+    """Account menu (invited): read the notice, withdraw consent, delete my data."""
+    st.markdown("**Privacy**")
+    with st.expander("Privacy notice", icon=":material/shield:"):
+        st.markdown(privacy_markdown())
+    render_privacy_error()
+    st.button("Withdraw consent", key="beta_withdraw_consent", icon=":material/block:",
+              on_click=withdraw_consent, disabled=pending or CONSENT != "granted",
+              help="Live AI and PDF upload stop until you agree again.")
+    st.checkbox("I understand: delete my consent record, unlink my spending records, clear this "
+                "session and sign me out", key="beta_delete_confirm", disabled=pending)
+    st.button("Delete my data", key="beta_delete_data", icon=":material/delete:", on_click=delete_my_data,
+              disabled=pending or not st.session_state.get("beta_delete_confirm"))
+
+
 def render_beta_account() -> None:
     """Sign-in / sign-out controls for the invite-only beta (header bar)."""
     if not VIEWER.signed_in:
@@ -970,12 +1142,14 @@ def render_beta_account() -> None:
             st.caption(f"Beta spending limits: \\${MODE.user_daily_limit_usd:.2f} per user per day and "
                        f"\\${MODE.global_monthly_limit_usd:.2f} per month for all beta users together "
                        "(UTC). Requests that could go over a limit are not sent.")
+            render_privacy_account(_busy())
         elif not VIEWER.email_verified:
             st.caption("Your sign-in provider has not verified this email address, so live AI stays off.")
         else:
             st.caption("This account is not on the beta invite list, so you get the free demo. "
                        "Ask the ResumeAI owner for an invitation.")
-        st.button("Sign out", key="beta_sign_out", icon=":material/logout:", on_click=st.logout)
+        st.button("Sign out", key="beta_sign_out", icon=":material/logout:", on_click=sign_out,
+                  help="Clears this session's documents and results, then signs you out.")
 
 
 # --- Header bar and workspace navigation ---------------------------------------------------
@@ -1676,7 +1850,7 @@ def render_job_match(settings: svc.Settings | None, problems: list[str], pending
         if MODE.mode == "live":
             st.segmented_control(
                 "Resume input", [PASTE, UPLOAD], key="resume_source", required=True,
-                on_change=change_source, disabled=pending,
+                on_change=change_source, disabled=pending or CONSENT in CONSENT_BLOCKED,
             )
         else:
             st.session_state.resume_source = PASTE
@@ -1686,7 +1860,7 @@ def render_job_match(settings: svc.Settings | None, problems: list[str], pending
         if MODE.mode == "live" and st.session_state.resume_source == UPLOAD:
             st.file_uploader(
                 "Resume PDF", type="pdf", key=uploader_key(), on_change=handle_upload,
-                max_upload_size=svc.MAX_PDF_MB, disabled=pending,
+                max_upload_size=svc.MAX_PDF_MB, disabled=pending or CONSENT in CONSENT_BLOCKED,
                 help=(
                     f"A text-based PDF, up to {svc.MAX_PDF_MB} MB and {svc.PDF_LIMITS.max_pages} pages. "
                     "Scanned PDFs are not supported yet. Uploading replaces the text below."
@@ -1726,6 +1900,8 @@ def render_job_match(settings: svc.Settings | None, problems: list[str], pending
     if MODE.mode != "live":
         st.caption("Live analysis is switched off in this public demo. View offline demo shows a "
                    "complete hand-written example instead.")
+    elif CONSENT in CONSENT_BLOCKED:
+        st.caption(CONSENT_CAPTION.format(what="analysis and PDF upload are"))
     elif problems:
         st.caption("Live analysis is unavailable until the API is configured (see the sidebar). "
                    "The offline demo works without it.")
@@ -2006,6 +2182,8 @@ def render_generation_section(settings: svc.Settings | None, problems: list[str]
         if MODE.mode != "live":
             st.caption("Live generation is switched off in this public demo. The example below "
                        "is hand-written; you can still edit, approve and download it.")
+        elif CONSENT in CONSENT_BLOCKED:
+            st.caption(CONSENT_CAPTION.format(what="generation is"))
         elif problems:
             st.caption("Live generation is unavailable until the API is configured (see the sidebar).")
         elif blocker:
@@ -2199,6 +2377,8 @@ def render_cover_letter_section(problems: list[str], busy: bool, state: LetterSt
         if MODE.mode != "live":
             st.caption("Live cover letters are switched off in this public demo. The example below "
                        "is hand-written; you can still edit, approve and download it.")
+        elif CONSENT in CONSENT_BLOCKED:
+            st.caption(CONSENT_CAPTION.format(what="generation is"))
         elif problems:
             st.caption("Live generation is unavailable until the API is configured (see the sidebar).")
         elif blocker:
@@ -2410,11 +2590,21 @@ MODE = svc.mode_config(VIEWER)   # from the server environment (+ invite list); 
 # Public demo: visitors cannot type their own documents or notes (fictional samples only).
 DEMO_READ_ONLY = MODE.mode != "live"
 settings, problems = svc.config_status(VIEWER)
+CONFIG_PROBLEMS = list(problems)   # the header badge reflects configuration only
+# Beta (Phase 11 step 3): without a stored consent the paid controls are disabled like any problem.
+CONSENT = consent_status()
+CONSENT_CAPTION = ("Live {what} unavailable until you agree to the privacy notice at the top of the page "
+                   "(nothing is sent before that).")
+if CONSENT == "needed":
+    problems = [*problems, "Agree to the privacy notice (top of the page) to use live AI and PDF upload."]
+elif CONSENT == "unavailable":
+    problems = [*problems, "Privacy checks are unavailable right now, so live AI stays off."]
 # Any request in progress (analysis or generation) disables every control.
 pending: bool = _busy()
 
 ui_style.inject_styles(st.session_state.view)
-render_topbar(settings, problems, pending)
+render_topbar(settings, CONFIG_PROBLEMS, pending)
+render_consent_panel(pending)
 
 with st.container(border=True, key="rai-workspace"):
     current_fp = current_fingerprint()
@@ -2459,4 +2649,7 @@ with st.container(key="rai-footer"):
         f"{app_mode.COPYRIGHT_NOTICE}. {source}. Uses PyMuPDF (AGPL-3.0) and other open-source "
         "packages; see THIRD_PARTY_NOTICES.md in the repository."
     )
+    if MODE.is_beta:   # everyone, signed in or not
+        with st.expander("Privacy notice", key="beta_privacy", icon=":material/shield:"):
+            st.markdown(privacy_markdown())
     st.caption(f"Built by {CREATOR}")

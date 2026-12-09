@@ -156,6 +156,8 @@ and whose **verified** email is in `RESUMEAI_BETA_EMAILS` gets live mode. Setup:
    RESUMEAI_USER_HASH_KEY = "<at least 32 random characters>"
    RESUMEAI_USER_DAILY_LIMIT_USD = "1.00"       # optional, default 1.00, (0, 100]
    RESUMEAI_GLOBAL_MONTHLY_LIMIT_USD = "8.00"   # optional, default 8.00, (0, 100]
+   RESUMEAI_PRIVACY_CONTACT = "privacy@example.com"   # required: published in the privacy notice
+   RESUMEAI_DATA_REGION = "AWS US East (Ohio)"        # optional: your Neon region, shown in the notice
    ANTHROPIC_API_KEY = "..."
    ANTHROPIC_MODEL = "claude-sonnet-5-5"
 
@@ -190,8 +192,21 @@ and whose **verified** email is in `RESUMEAI_BETA_EMAILS` gets live mode. Setup:
    Changing the hash key starts everyone's daily usage from zero. Keep the Anthropic Console
    spend limit as the real backstop: these limits use estimates.
 
+6. Privacy notice, consent and deletion (Phase 11 step 3; see `docs/PRIVACY.md`): set
+   `RESUMEAI_PRIVACY_CONTACT` (without it invited users are blocked) and, optionally,
+   `RESUMEAI_DATA_REGION`. Re-run `python scripts/init_usage_db.py --yes` once to add the
+   `consent_log` table (existing tables are untouched). Invited users must agree to the notice
+   before live AI or PDF upload; the Account menu offers "Withdraw consent" and "Delete my data".
+   Deleting data removes the consent rows and unlinks the user's ledger rows (amounts still count
+   toward the global monthly limit). This also frees that user's remaining daily allowance for the
+   day; acceptable because the global monthly cap still applies. Ledger rows older than about
+   3 months (the current UTC month plus the two before it) are deleted automatically on every
+   reservation; run `python scripts/init_usage_db.py --purge --yes` at least monthly as well, because
+   an idle beta makes no reservations. Emailed deletion requests: `python scripts/delete_user_data.py EMAIL` (dry run),
+   then `--yes`.
+
 The per-session spending limit also still applies. Do not deploy beta mode until the owner
-approves (privacy notice and consent are Phase 11 step 3).
+approves.
 
 ## 5. Provider-side spending limit (do this before any live use)
 
